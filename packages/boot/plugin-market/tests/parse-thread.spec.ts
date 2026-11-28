@@ -38,8 +38,8 @@ it('transfers the body, resolves with the first message, and terminates the Work
 it('settles when termination fails', async () => {
   const { result, worker } = start()
   worker.terminate.mockImplementationOnce(() => Promise.reject(new Error('stuck')))
-  worker.emit('message', { ok: true, index: {} })
-  await expect(result).resolves.toEqual({ ok: true, index: {} })
+  worker.emit('message', { ok: true, document: {} })
+  await expect(result).resolves.toEqual({ ok: true, document: {} })
 })
 
 it.each([

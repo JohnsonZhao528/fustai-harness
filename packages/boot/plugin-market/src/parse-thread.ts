@@ -15,12 +15,12 @@ function workerSpawn(): { readonly entry: URL; readonly options: WorkerOptions }
   return { entry: new URL(`data:text/javascript,${encodeURIComponent(bootstrap)}`), options: { execArgv: [] } }
 }
 
-/** Whether a Worker message is a parse result: an index object, or a violation's path, reason, and message. */
+/** Whether a Worker message is a parse result: a document object, or a violation's path, reason, and message. */
 function isResult(value: unknown): value is IndexParseResult {
   if (typeof value !== 'object' || value === null) return false
   const result = value as Record<string, unknown>
   return result.ok === true
-    ? typeof result.index === 'object' && result.index !== null
+    ? typeof result.document === 'object' && result.document !== null
     : result.ok === false && [result.path, result.reason, result.message].every(field => typeof field === 'string')
 }
 

@@ -4,7 +4,7 @@ English | [中文](plugin-market.zh.md)
 
 ## Summary
 
-A plugin market is one JSON index file that lists installable DSH bundles with their titles, icons, authors, and versions. Turn on the experimental **Custom plugin markets** bundle to browse markets in a **Discover** tab on the Plugins page and install a listed version after a confirmation. To publish a market, write or generate an index file and serve it, together with its icon files, from any static host.
+A plugin market is a set of JSON index files that lists installable DSH bundles with their titles, icons, authors, and versions. Most markets fit in one file; a large market can split its plugins into pages that Discover fetches as you scroll. Turn on the experimental **Custom plugin markets** bundle to browse markets in a **Discover** tab on the Plugins page and install a listed version after a confirmation. To publish a market, write or generate an index and serve it, together with its icon files, from any static host.
 
 ## Table of Contents
 
@@ -20,7 +20,7 @@ A plugin market is one JSON index file that lists installable DSH bundles with t
 
 Open **Plugins**, select **More** beside **Experimental plugins**, find **Custom plugin markets**, and switch it on. A **Discover** tab appears next to **Installed**, and Creator mode gains the read-only `plugin_market` tool. Switching the bundle off removes both again.
 
-DSH ships no index source. Select **Discover**, choose **Add index source**, and enter the URL of an index file. A URL must use `http:` or `https:` and must not contain a user name, password, or `#` fragment. Anyone on the network path can change an `http:` index, including the install specs it lists, so use `https:` for a market reached over a network you do not control. Each source belongs to the current profile.
+Discover starts with the **Awesome DSH Plugin** community market, read through the mirrored copy this bundle configures: the catalog the popular `dshmarket` plugin shows, including its categories and GitHub-star ranking. Select **Add index source** to add another market. A URL must use `http:` or `https:` and must not contain a user name, password, or `#` fragment. Anyone on the network path can change an `http:` index, including the install specs it lists, so use `https:` for a market reached over a network you do not control. Each source belongs to the current profile.
 
 <a id="browse-and-install"></a>
 ## Browse and install
@@ -81,6 +81,8 @@ This is a minimal index with one npm plugin and one plugin from a Git monorepo:
 
 DSH rejects the whole index when any rule below is violated and shows the reason, with the JSON path of the offending value, under the source in **Manage index sources…**.
 
+A market with thousands of plugins can split them across pages instead of one `plugins` array. Serve a format-2 header, which keeps `title`, `description`, and `metadata` but replaces `plugins` with `pages` (the URLs of the page documents, in display order) and `pluginCount` (their total). Each page is a JSON document `{ "format": 2, "plugins": [ … ] }` whose plugins obey the rules below. Page URLs follow the icon rule: relative to the index URL, and `https:` or same-origin when absolute. Names must stay unique across pages, and the pages must add up to `pluginCount`. Discover reads only the pages covering the rows it shows; search, filters, and non-index sorting read every page first. DSH versions that know only format 1 reject a format-2 header, so a market that switches keeps a format-1 index at the old URL or publishes format 2 at a new one.
+
 <a id="generate-an-index"></a>
 ## Generate an index with the reference generator
 
@@ -108,11 +110,12 @@ Text fields marked `LocalizedText` are a string or an object of strings keyed by
 
 | Index field | Required | Meaning |
 |---|---|---|
-| `format` | yes | `1`. |
+| `format` | yes | `1`, or `2` for a paged index. |
 | `title`, `description` | `title` only | Market name and description, `LocalizedText`. |
 | `metadata.categories`, `metadata.labels` | no | Objects mapping an id to `{ "title": LocalizedText }`. |
 | `metadata.sortKeys` | no | Object mapping an id to `{ "title": LocalizedText, "order": "asc" \| "desc" }`; `order` is the initial direction. |
-| `plugins` | yes | Plugins in the market's default order. |
+| `plugins` | format 1 | Plugins in the market's default order. |
+| `pages`, `pluginCount` | format 2 | URLs of the page documents in display order, and the total plugins they list. |
 
 | Plugin field | Required | Meaning |
 |---|---|---|

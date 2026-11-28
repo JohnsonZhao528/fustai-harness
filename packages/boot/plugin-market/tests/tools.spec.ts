@@ -96,6 +96,25 @@ it('pages plugins with the default version\'s install target and registry plugin
   expect(rest.json).toMatchObject({ entries: [{ name: 'dsh-c', title: 'dsh-c', description: `${'x'.repeat(300)}…` }], total: 3, nextOffset: null })
 })
 
+it('reports how much of a paged index the listing covers', async () => {
+  const root = {
+    format: 2, title: 'Paged', metadata: document.metadata,
+    pages: ['https://market.example/pages/1.json', 'https://market.example/pages/2.json'], pluginCount: 2,
+  }
+  const pages: Record<string, unknown> = {
+    'https://market.example/pages/1.json': { format: 2, plugins: [document.plugins[0]] },
+    'https://market.example/pages/2.json': { format: 2, plugins: [document.plugins[2]] },
+  }
+  vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(url === URL_A ? root : pages[url])))))
+  const { call } = await fixture()
+  const first = await call({ action: 'list_plugins', target: URL_A, limit: 1 })
+  expect(first.json).toMatchObject({ entries: [{ name: 'dsh-a' }], total: 1, nextOffset: 1, loaded: 1, pluginCount: 2 })
+  expect(first.json?.complete).toBeUndefined()
+  const rest = await call({ action: 'list_plugins', target: URL_A, offset: 1, limit: 1 })
+  expect(rest.json).toMatchObject({ entries: [{ name: 'dsh-c' }], total: 2, nextOffset: null })
+  expect(rest.json?.loaded).toBeUndefined()
+})
+
 it('lists plugins matching a query by relevance', async () => {
   serve(document)
   const { call } = await fixture()

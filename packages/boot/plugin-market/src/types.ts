@@ -9,9 +9,15 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'plugin-market/invalid-index-url': { readonly url: string; readonly reason: string }
     /** The URL is not one of the configured index sources. */
     'plugin-market/unknown-index': { readonly url: string }
-    /** The index could not be fetched: network failure, timeout, redirect, non-2xx status, or a body over the size limit. */
+    /**
+     * An index document could not be fetched: network failure, timeout, redirect, non-2xx status, or a body
+     * over the size limit; `url` is the requested index or page URL.
+     */
     'plugin-market/fetch-failed': { readonly url: string; readonly reason: string }
-    /** The fetched document is not valid format-1 JSON; `path` names the offending JSON value. */
+    /**
+     * The fetched document violates its format: a format-1 index, a format-2 header, or one of its pages;
+     * `path` names the offending JSON value.
+     */
     'plugin-market/invalid-index': { readonly url: string; readonly path: string; readonly reason: string }
     /** A search page request is out of range; `field` names the offending query field. */
     'plugin-market/invalid-query': { readonly field: string; readonly reason: string }
@@ -121,9 +127,15 @@ export interface MarketSearchResult {
   readonly fetchedAt: number
   /** Matching plugins of this page, in result order. */
   readonly entries: readonly MarketListingEntry[]
-  /** Number of matching plugins across all pages. */
+  /** Number of matching plugins among the loaded ones. */
   readonly total: number
-  /** `offset` of the next page, or null after the last. */
+  /** Number of plugins the index lists across all pages. */
+  readonly pluginCount: number
+  /** Number of plugins loaded from the index so far; equal to `pluginCount` once every page is loaded. */
+  readonly loaded: number
+  /** Whether every plugin of the index is loaded, so `total` counts the whole index. */
+  readonly complete: boolean
+  /** `offset` of the next page, or null when the index has no further plugins. */
   readonly nextOffset: number | null
 }
 

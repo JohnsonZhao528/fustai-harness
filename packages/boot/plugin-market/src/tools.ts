@@ -118,7 +118,10 @@ function registerTool(ctx: Context): void {
               versionCount: entry.versions.length,
             }
           })
-          return JSON.stringify({ index: english(result.title), entries, total: result.total, nextOffset: result.nextOffset })
+          return JSON.stringify({
+            index: english(result.title), entries, total: result.total, nextOffset: result.nextOffset,
+            ...result.complete ? {} : { loaded: result.loaded, pluginCount: result.pluginCount },
+          })
         }
         case 'list_versions': {
           if (args.target === undefined) throw new Error('target index URL is required')

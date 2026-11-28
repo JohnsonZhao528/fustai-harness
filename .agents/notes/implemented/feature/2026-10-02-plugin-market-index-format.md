@@ -14,7 +14,7 @@ An index must therefore carry everything a list page displays: localized title a
 
 ## Decision
 
-The **index** is separate from the **index generator**. DSH defines and reads one JSON index format. How an index is produced, and from which source list, belongs to the generator. [`dsh-plugin-market-index`](../../../../packages/util/plugin-market-index/README.md) is the executable rule set; the [Discover Agent Note](2026-10-02-plugin-market-discover.md) records how DSH reads and presents indexes. Indexes list [profile plugin bundles](../../implemented/architecture/2026-08-05-profile-plugin-bundles.md) and install them through [guided plugin installation](../../implemented/architecture/2026-09-15-guided-plugin-installation.md).
+The **index** is separate from the **index generator**. DSH defines and reads one JSON index in either of two formats: format 1 lists every plugin in a single document, and format 2 splits a large market into pages that a reader fetches on demand. How an index is produced, and from which source list, belongs to the generator. [`dsh-plugin-market-index`](../../../../packages/util/plugin-market-index/README.md) is the executable rule set; the [Discover Agent Note](2026-10-02-plugin-market-discover.md) records how DSH reads and presents indexes. Indexes list [profile plugin bundles](../../implemented/architecture/2026-08-05-profile-plugin-bundles.md) and install them through [guided plugin installation](../../implemented/architecture/2026-09-15-guided-plugin-installation.md).
 
 The market reuses npm's package names, versions, ranges, distribution tags, and person declarations. Readers and generators use maintained npm parsers and validators. Additional fields or changed meanings require a plugin-market requirement that npm does not meet.
 
@@ -108,6 +108,25 @@ The market reuses npm's package names, versions, ranges, distribution tags, and 
 
 Category, label, and sort-key ids are non-empty strings. Readers look ids up as own properties, so ids such as `constructor` have no special meaning.
 
+### Paged indexes (format 2)
+
+A market whose plugins no longer fit one response can serve **format 2**: a small header that names the documents holding the plugins. A reader that displays the first page then downloads only the pages covering the plugins it shows, so a large market opens as quickly as a small one.
+
+The header keeps the format-1 root fields except `plugins`, which it replaces:
+
+| Field | Required | Rule |
+|---|---|---|
+| `format` | yes | Integer `2`. |
+| `title` | yes | `LocalizedText` naming the market. |
+| `description` | no | `LocalizedText`. |
+| `metadata` | no | The same declaration maps as format 1. |
+| `pages` | yes | Ordered array of distinct page references, possibly empty; each follows the `icon` reference rule. The array order is the index's default ordering. |
+| `pluginCount` | yes | Non-negative integer equal to the total number of plugins in `pages`. |
+
+A page is a JSON document `{ "format": 2, "plugins": [...] }` whose plugins obey the Plugin fields, Version fields, and `source` forms below. Plugin names are unique across the whole index: a reader that loads pages sees them in `pages` order and rejects the index when a page repeats a name or when the pages do not add up to `pluginCount`. A page's relative `icon` reference resolves against the **index URL**, not the page URL, so a generator can regroup pages without editing their plugins.
+
+A format-1 reader rejects `format: 2` as an unknown value. A market that switches therefore keeps serving a format-1 index at the URL older readers use, or publishes the format-2 header at a new URL.
+
 ### Plugin fields
 
 | Field | Required | Rule |
@@ -173,7 +192,7 @@ A reader cannot verify these rules; a generator that violates them publishes a m
 
 ### Reader rules
 
-A reader rejects the whole index when the document violates any rule in Root fields, Plugin fields, Version fields, or the `source` forms, including an undeclared category, label, or sort-key reference, an unlisted distribution-tag target, a duplicate `name` or exact `version` string, or a `format` other than `1`. Each such defect is a generator bug, and dropping entries silently would hide it. Readers may bound the document size.
+A reader rejects the whole index when the document violates any rule in Root fields, Plugin fields, Version fields, or the `source` forms, including an undeclared category, label, or sort-key reference, an unlisted distribution-tag target, a duplicate `name` or exact `version` string, or a `format` the reader does not define. Each such defect is a generator bug, and dropping entries silently would hide it. Readers may bound the document size.
 
 A reader ignores members that this note does not define, at every level; an unknown `source.type` value is rejected. Format 1 can then gain optional members without breaking existing readers; a change that existing readers would misinterpret uses a new `format` value.
 
@@ -188,6 +207,8 @@ The initial channel is `latest`. Its exact target is the publisher- or market-se
 ## Alternatives considered
 
 **A plain list of npm names or repository URLs.** It identifies every plugin but forces one or more requests per row before a list renders, which is the cost this format removes.
+
+**One document per market.** A reader downloads and validates every plugin before it can show the first row, so a market of several thousand plugins can exceed a fetch deadline on a slow link. Format 2 lets a market serve a small header and only the pages a view needs, at the cost of a second document shape and a cross-page name check.
 
 **One opaque install spec string per version.** A reader cannot verify that a free-form spec is pinned. A structured `source` with an exact `version`, or a `commit`, lets the reader verify pinning and lets the client build the spec it installs.
 
@@ -220,6 +241,8 @@ The initial channel is `latest`. Its exact target is the publisher- or market-se
 ## Consequences
 
 - A validator accepts the example above and rejects one violation of each rule in Root fields, Plugin fields, Version fields, and the `source` forms, with a diagnostic naming the JSON path.
+- A validator accepts a format-2 header and its pages, and rejects an unknown `format`, a repeated page URL or plugin name, and pages that disagree with `pluginCount`.
+- The same market can be published as format 1 for existing readers and as format 2 at a new URL for readers that page.
 - Install arguments built from every example version are accepted by DSH's install-spec parser and by pnpm.
 - A validator ignores unknown members at every level.
 - Generator and validator refuse missing, blank, and invalid `engines.dsh`; omitted versions leave no dangling tag target. Index and market-origin installation agree on valid ranges, including hyphen ranges, prereleases, and valid ranges that reject the runtime. Exemptions never bypass the declaration requirement.

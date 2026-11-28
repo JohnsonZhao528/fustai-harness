@@ -565,3 +565,145 @@ it('gives a new document a new fetch time within the same millisecond', async ()
   expect((await read(market, URL_A)).fetchedAt).toBe(1000)
   expect((await read(market, URL_A, true)).fetchedAt).toBe(1001)
 })
+
+const PAGED = 'https://market.example/paged/index.v2.json'
+const pageUrl = (position: number): string => `https://market.example/paged/pages/${String(position)}.json`
+
+type Reply = Response | Error | ((init: RequestInit) => Promise<Response>)
+
+/** Answer fetches by URL, so page reads need not arrive in a fixed order. */
+function serveRoutes(replies: Readonly<Record<string, Reply>>) {
+  const fetch = vi.fn((url: string, init: RequestInit) => {
+    const reply = replies[url]
+    if (reply === undefined) return Promise.reject(new Error(`unexpected fetch ${url}`))
+    if (reply instanceof Error) return Promise.reject(reply)
+    if (typeof reply === 'function') return reply(init)
+    return Promise.resolve(reply)
+  })
+  vi.stubGlobal('fetch', fetch)
+  return fetch
+}
+
+/** A format-2 index holding `names` in pages of `perPage`, with extra root fields. */
+function paged(names: readonly string[], perPage: number, fields: Record<string, unknown> = {}) {
+  const pages: string[] = []
+  const documents: Record<string, Response> = {}
+  for (let start = 0; start < names.length; start += perPage) {
+    const url = pageUrl(pages.length)
+    pages.push(url)
+    documents[url] = json({ format: 2, plugins: names.slice(start, start + perPage).map(name => entry(name)) })
+  }
+  return { root: { format: 2, title: 'Paged', description: 'Split', pages, pluginCount: names.length, ...fields }, documents }
+}
+
+it('loads only the pages of a format-2 index that a window covers', async () => {
+  const { root, documents } = paged(['p0', 'p1', 'p2', 'p3', 'p4'], 2)
+  const fetch = serveRoutes({ [PAGED]: json(root), ...documents })
+  const { market } = await mount({ indexes: [PAGED] })
+  const page = (offset: number) => market.search(PAGED, { sort: { kind: 'index' }, offset, limit: 2 })
+  const first = await page(0)
+  expect(first).toMatchObject({ title: 'Paged', description: 'Split', pluginCount: 5, total: 2, loaded: 2, complete: false, nextOffset: 2 })
+  expect(first.entries.map(item => item.name)).toEqual(['p0', 'p1'])
+  expect((await page(0)).total).toBe(2)
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([PAGED, pageUrl(0)])
+  const second = await page(2)
+  expect(second).toMatchObject({ total: 4, loaded: 4, complete: false, nextOffset: 4 })
+  expect(second.entries.map(item => item.name)).toEqual(['p2', 'p3'])
+  const last = await page(4)
+  expect(last).toMatchObject({ total: 5, loaded: 5, complete: true, nextOffset: null })
+  expect(last.entries.map(item => item.name)).toEqual(['p4'])
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([PAGED, pageUrl(0), pageUrl(1), pageUrl(2)])
+})
+
+it('loads every page of a format-2 index for text, filters, and other orders', async () => {
+  const { root, documents } = paged(['p0', 'p1', 'p2', 'p3', 'p4'], 2)
+  const fetch = serveRoutes({ [PAGED]: json(root), ...documents })
+  const { market } = await mount({ indexes: [PAGED] })
+  const found = await market.search(PAGED, { text: 'p4', sort: { kind: 'index' }, offset: 0, limit: 10 })
+  expect(found).toMatchObject({ total: 1, loaded: 5, complete: true, nextOffset: null })
+  expect(found.entries.map(item => item.name)).toEqual(['p4'])
+  const ordered = await market.search(PAGED, { sort: { kind: 'published', direction: 'asc' }, offset: 0, limit: 10 })
+  expect(ordered.entries.map(item => item.name)).toEqual(['p0', 'p1', 'p2', 'p3', 'p4'])
+  expect(await market.search(PAGED, { category: 'missing', sort: { kind: 'index' }, offset: 0, limit: 10 })).toMatchObject({ total: 0, complete: true })
+  expect(await market.search(PAGED, { labels: ['missing'], sort: { kind: 'index' }, offset: 0, limit: 10 })).toMatchObject({ total: 0, complete: true })
+  expect(fetch.mock.calls.slice(1).map(([url]) => url).sort()).toEqual([pageUrl(0), pageUrl(1), pageUrl(2)].sort())
+})
+
+it('reads a plugin by name from any page of a format-2 index', async () => {
+  const { root, documents } = paged(['p0', 'p1', 'p2', 'p3'], 2)
+  const fetch = serveRoutes({ [PAGED]: json(root), ...documents })
+  const { market } = await mount({ indexes: [PAGED] })
+  expect(await market.entry(PAGED, 'p3')).toMatchObject({ name: 'p3' })
+  expect(await market.entry(PAGED, 'nope')).toBeUndefined()
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('finishes a one-page format-2 index without a next offset, and an empty one without a page read', async () => {
+  const single = paged(['p0'], 1)
+  const singleFetch = serveRoutes({ [PAGED]: json(single.root), ...single.documents })
+  const { market } = await mount({ indexes: [PAGED] })
+  expect(await market.search(PAGED, { sort: { kind: 'index' }, offset: 0, limit: 10 }))
+    .toMatchObject({ total: 1, loaded: 1, pluginCount: 1, complete: true, nextOffset: null })
+  expect(singleFetch).toHaveBeenCalledTimes(2)
+  const emptyFetch = serveRoutes({ [PAGED]: json(paged([], 1).root) })
+  expect(await market.search(PAGED, { sort: { kind: 'index' }, offset: 0, limit: 10, refresh: true }))
+    .toMatchObject({ total: 0, loaded: 0, pluginCount: 0, complete: true, nextOffset: null })
+  expect(emptyFetch).toHaveBeenCalledOnce()
+})
+
+it('refuses a format-2 index whose pages hold a different number of plugins than it declares', async () => {
+  const { root, documents } = paged(['p0', 'p1'], 2, { pluginCount: 3 })
+  serveRoutes({ [PAGED]: json(root), ...documents })
+  const { market } = await mount({ indexes: [PAGED] })
+  expect(await failure(market.search(PAGED, { text: 'p0', sort: { kind: 'index' }, offset: 0, limit: 10 }))).toMatchObject({
+    code: 'plugin-market/invalid-index',
+    message: `${PAGED}: $.pluginCount must equal the 2 plugins of $.pages`,
+    details: { url: PAGED, path: '$.pluginCount', reason: 'must equal the 2 plugins of $.pages' },
+  })
+})
+
+it('reports a page that violates its format or is not JSON against the index URL', async () => {
+  const { root, documents } = paged(['p0', 'p1', 'p2', 'p3'], 2)
+  serveRoutes({ [PAGED]: json(root), [pageUrl(0)]: documents[pageUrl(0)] as Response, [pageUrl(1)]: json({ format: 1, plugins: [] }) })
+  const { market } = await mount({ indexes: [PAGED] })
+  expect(await failure(read(market, PAGED))).toMatchObject({
+    code: 'plugin-market/invalid-index',
+    message: `${pageUrl(1)}: $.format must be 2`,
+    details: { url: PAGED, path: '$.format', reason: 'must be 2' },
+  })
+  serveRoutes({ [PAGED]: json(root), [pageUrl(0)]: documents[pageUrl(0)] as Response, [pageUrl(1)]: new Response('{') })
+  const second = await mount({ indexes: [PAGED] })
+  expect(await failure(read(second.market, PAGED))).toMatchObject({
+    code: 'plugin-market/invalid-index',
+    details: { url: PAGED, path: '$', reason: expect.stringMatching(/^must be JSON: /) as string },
+  })
+})
+
+it('reports a page that fails during a full-index read as a fetch failure', async () => {
+  const { root, documents } = paged(['p0', 'p1', 'p2', 'p3'], 2)
+  serveRoutes({ [PAGED]: json(root), [pageUrl(0)]: documents[pageUrl(0)] as Response, [pageUrl(1)]: new Error('offline') })
+  const { market } = await mount({ indexes: [PAGED] })
+  expect(await failure(market.search(PAGED, { text: 'p0', sort: { kind: 'index' }, offset: 0, limit: 10 })))
+    .toMatchObject({ code: 'plugin-market/fetch-failed', details: { url: pageUrl(1), reason: 'offline' } })
+})
+
+it('retries a failed page on the next request and keeps the pages already loaded', async () => {
+  const { root, documents } = paged(['p0', 'p1', 'p2', 'p3'], 2)
+  let offline = true
+  const fetch = vi.fn((url: string) => {
+    if (url === pageUrl(1) && offline) {
+      offline = false
+      return Promise.reject(new Error('offline'))
+    }
+    if (url === PAGED) return Promise.resolve(json(root))
+    const reply = documents[url]
+    return reply === undefined ? Promise.reject(new Error(`unexpected fetch ${url}`)) : Promise.resolve(reply)
+  })
+  vi.stubGlobal('fetch', fetch)
+  const { market } = await mount({ indexes: [PAGED] })
+  const all = () => market.search(PAGED, { sort: { kind: 'index' }, offset: 0, limit: 4 })
+  expect(await failure(all())).toMatchObject({ code: 'plugin-market/fetch-failed', details: { url: pageUrl(1), reason: 'offline' } })
+  expect((await all()).entries.map(item => item.name)).toEqual(['p0', 'p1', 'p2', 'p3'])
+  expect((await all()).loaded).toBe(4)
+  expect(fetch).toHaveBeenCalledTimes(4)
+})

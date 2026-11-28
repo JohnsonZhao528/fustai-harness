@@ -101,6 +101,31 @@ export interface MarketIndex {
   readonly plugins: readonly MarketPlugin[]
 }
 
+/**
+ * One validated format-2 index header; the plugins live in its page documents, in index order. Members the format does
+ * not define are dropped.
+ */
+export interface MarketIndexHeader {
+  readonly format: 2
+  readonly title: LocalizedText
+  readonly description?: LocalizedText
+  readonly metadata: MarketIndexMetadata
+  /** Absolute URLs of the page documents, in index order; concatenating their plugins gives the index order. */
+  readonly pages: readonly string[]
+  /** Number of plugins across all pages. */
+  readonly pluginCount: number
+}
+
+/** A validated index root: a format-1 index or a format-2 header whose pages hold the plugins. */
+export type MarketIndexDocument = MarketIndex | MarketIndexHeader
+
+/** One validated page of a format-2 index; members the format does not define are dropped. */
+export interface MarketIndexPage {
+  readonly format: 2
+  /** Plugins of this page, in index order. Relative references are already resolved against the index URL. */
+  readonly plugins: readonly MarketPlugin[]
+}
+
 /** The arguments that install one exact version. */
 export interface MarketInstallTarget {
   /** Install spec accepted by `pnpm add`. */

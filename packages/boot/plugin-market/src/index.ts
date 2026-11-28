@@ -4,13 +4,18 @@ import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import semver from 'semver'
 import { evaluatePluginCompatibility, getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot'
-import { marketInstallTarget, type MarketIndex, type MarketPlugin, type MarketVersion } from '@deepseek-ai/dsh-plugin-market-index'
+import {
+  marketInstallTarget, MarketIndexError, parseMarketIndexPage,
+  type MarketIndexDocument, type MarketIndexMetadata, type MarketIndexPage, type MarketPlugin, type MarketVersion,
+} from '@deepseek-ai/dsh-plugin-market-index'
 import type { BundleInfo } from '@deepseek-ai/dsh-plugin-manager/types'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { inlineDocument, pagedDocument, type IndexDocument } from './document.ts'
 import { normalizeIndexUrl } from './index-url.ts'
+import { decodeJsonBody } from './parse.ts'
 import { parseIndexInWorker } from './parse-thread.ts'
-import { MarketSearch } from './search.ts'
+import { hasSearchTerms } from './search.ts'
 // Type-only: the `pluginManager` service, `settings.update`, and the Loader's `loader/volatile-update` event.
 import type {} from '@deepseek-ai/dsh-plugin-manager'
 import type {} from '@deepseek-ai/dsh-settings'
@@ -29,12 +34,13 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
-     * The response for one index document read. Calling `next()` performs the
-     * default `fetch`; a listener that answers for a URL itself must return a
+     * The response for one index document read: the root document of a configured
+     * URL, or one of the pages a format-2 header lists. Calling `next()` performs
+     * the default `fetch`; a listener that answers for a URL itself must return a
      * response for exactly that document and leave `next()` uncalled. A
      * deployment that reaches the configured URL through a mirror answers here
      * instead of configuring the mirror as a second index source.
-     * @param url - the configured index URL being read.
+     * @param url - the index or page URL being read.
      * @param init - the request the default fetch sends, including the abort signal and deadline.
      * @mode waterfall
      */
@@ -72,12 +78,12 @@ function causeChainOf(error: unknown, depth = 0): string {
 /** Largest page `search` returns. */
 const MAX_LIMIT = 100
 
-/** One fetched index document with its search state. */
-interface IndexDocument {
-  readonly index: MarketIndex
-  /** Unix milliseconds. */
-  readonly fetchedAt: number
-  readonly search: MarketSearch
+/**
+ * Whether answering a query needs every plugin: text that narrows the results, filters, or an order other than index
+ * order. Index-order paging reads only the pages the requested window covers.
+ */
+function needsEveryPlugin(query: MarketQuery): boolean {
+  return hasSearchTerms(query.text ?? '') || query.category !== undefined || (query.labels?.length ?? 0) > 0 || query.sort.kind !== 'index'
 }
 
 interface CachedIndex {
@@ -128,11 +134,14 @@ export default class PluginMarket extends TypertRemoteService {
   @Remote
   listIndexes(): MarketIndexSummary[] {
     return this.sources().map(({ url, error: invalid }) => {
-      const index = this.cache.get(url)?.document.index
+      const document = this.cache.get(url)?.document
       const error = invalid ?? this.errors.get(url)
       return {
         url,
-        ...index === undefined ? {} : { title: index.title, ...index.description === undefined ? {} : { description: index.description } },
+        ...document === undefined ? {} : {
+          title: document.title,
+          ...document.description === undefined ? {} : { description: document.description },
+        },
         ...error === undefined ? {} : { error },
       }
     })
@@ -165,12 +174,15 @@ export default class PluginMarket extends TypertRemoteService {
 
   /**
    * Return one page of the plugins of a configured index that match a query. Concurrent reads of a URL share one
-   * fetch; a successful document is reused for `cacheTtlMs` unless `refresh` is set. Matching and ordering read only
-   * the document; installation status and compatibility are computed for the returned page on every call.
+   * fetch; a successful document is reused for `cacheTtlMs` unless `refresh` is set. A format-2 index loads only the
+   * pages the query needs: index-order paging reads the pages covering the requested window, while text, filters, and
+   * other orders read every page first. Matching and ordering read only the loaded plugins; installation status and
+   * compatibility are computed for the returned page on every call.
    * @param url - a configured index URL.
    * @param query - text, filters, order, page, and whether to bypass the cached document.
    * @returns the index header, the page's plugins with each plugin's default version and installation status and each
-   *   version's compatibility and install arguments, the number of matches, and the next page's offset.
+   *   version's compatibility and install arguments, the number of matching plugins loaded so far, whether every
+   *   plugin is loaded, and the next page's offset.
    * @throws {RemoteError} `plugin-market/invalid-query`, `plugin-market/unknown-index`, `plugin-market/invalid-index-url`,
    *   `plugin-market/fetch-failed`, or `plugin-market/invalid-index`.
    */
@@ -183,20 +195,24 @@ export default class PluginMarket extends TypertRemoteService {
       throw new RemoteError('plugin-market/invalid-query', `limit must be an integer from 1 to ${String(MAX_LIMIT)}`, { field: 'limit', reason: 'range' })
     }
     const document = await this.document(url, query.refresh === true, query.fetchedAt)
-    const matching = await document.search.select(query)
+    if (needsEveryPlugin(query)) await this.loadEveryPlugin(url, document)
+    else await document.ensure(query.offset + query.limit)
+    const matching = await document.search().select(query)
     const page = matching.slice(query.offset, query.offset + query.limit)
     const listing = await this.annotator()
     const next = query.offset + page.length
-    const { index } = document
     return {
       url,
-      title: index.title,
-      ...index.description === undefined ? {} : { description: index.description },
-      metadata: index.metadata,
+      title: document.title,
+      ...document.description === undefined ? {} : { description: document.description },
+      metadata: document.metadata,
       fetchedAt: document.fetchedAt,
       entries: page.map(listing),
       total: matching.length,
-      nextOffset: next < matching.length ? next : null,
+      pluginCount: document.pluginCount,
+      loaded: document.plugins.length,
+      complete: document.complete,
+      nextOffset: next < matching.length ? next : document.complete ? null : next,
     }
   }
 
@@ -210,7 +226,9 @@ export default class PluginMarket extends TypertRemoteService {
    *   or `plugin-market/invalid-index`.
    */
   async entry(url: string, name: string): Promise<MarketListingEntry | undefined> {
-    const plugin = (await this.document(url, false)).index.plugins.find(candidate => candidate.name === name)
+    const document = await this.document(url, false)
+    await this.loadEveryPlugin(url, document)
+    const plugin = document.plugins.find(candidate => candidate.name === name)
     return plugin === undefined ? undefined : (await this.annotator())(plugin)
   }
 
@@ -257,10 +275,12 @@ export default class PluginMarket extends TypertRemoteService {
   private fetchShared(url: string): Promise<IndexDocument> {
     let pending = this.pending.get(url)
     if (pending === undefined) {
-      pending = this.fetchIndex(url).then((index) => {
+      pending = this.fetchRoot(url).then((root) => {
         // Distinct per URL even when two fetches finish within one millisecond.
         const fetchedAt = Math.max(Date.now(), (this.cache.get(url)?.document.fetchedAt ?? 0) + 1)
-        const document = { index, fetchedAt, search: new MarketSearch(index) }
+        const document = root.format === 1
+          ? inlineDocument(root, fetchedAt)
+          : pagedDocument(root, fetchedAt, async pageUrl => (await this.fetchPage(pageUrl, url, root.metadata)).plugins)
         if (this.configured(url)) {
           this.cache.set(url, { document, expiresAt: Date.now() + this.config.cacheTtlMs })
           this.errors.delete(url)
@@ -275,10 +295,53 @@ export default class PluginMarket extends TypertRemoteService {
     return pending
   }
 
-  private async fetchIndex(url: string): Promise<MarketIndex> {
+  /** Read and validate the root document: a complete format-1 index or a format-2 header whose pages load on demand. */
+  private async fetchRoot(url: string): Promise<MarketIndexDocument> {
+    const bytes = await this.fetchBody(url)
+    const result = await parseIndexInWorker(bytes, url, this.lifetime.signal).catch((error: unknown) => {
+      throw this.fetchFailure(url)(messageOf(error), error)
+    })
+    if (result.ok) return result.document
+    throw new RemoteError('plugin-market/invalid-index', `${url}: ${result.message}`, { url, path: result.path, reason: result.reason })
+  }
+
+  /**
+   * Read one page of a format-2 index. References inside the page resolve against the index URL, so a page document
+   * needs no knowledge of where it is hosted.
+   * @param pageUrl - the absolute page URL the header lists.
+   * @param indexUrl - the configured index URL that owns the page.
+   * @param metadata - the header's declared categories, labels, and sort keys.
+   * @returns the validated page.
+   * @throws {RemoteError} `plugin-market/fetch-failed` or `plugin-market/invalid-index`.
+   */
+  private async fetchPage(pageUrl: string, indexUrl: string, metadata: MarketIndexMetadata): Promise<MarketIndexPage> {
+    const bytes = await this.fetchBody(pageUrl)
+    const decoded = decodeJsonBody(bytes)
+    if (!decoded.ok) {
+      throw new RemoteError('plugin-market/invalid-index', `${pageUrl}: ${decoded.reason}`, { url: indexUrl, path: '$', reason: decoded.reason })
+    }
+    try {
+      return parseMarketIndexPage(decoded.value, indexUrl, metadata)
+    } catch (error) {
+      /* v8 ignore next -- parseMarketIndexPage throws nothing but its own validation failure */
+      if (!(error instanceof MarketIndexError)) throw error
+      throw new RemoteError('plugin-market/invalid-index', `${pageUrl}: ${error.message}`, { url: indexUrl, path: error.path, reason: error.reason })
+    }
+  }
+
+  /** Load every page before matching, mapping a page-count disagreement to the same invalid-index failure as validation. */
+  private async loadEveryPlugin(url: string, document: IndexDocument): Promise<void> {
+    try {
+      await document.loadAll()
+    } catch (error) {
+      if (!(error instanceof MarketIndexError)) throw error
+      throw new RemoteError('plugin-market/invalid-index', `${url}: ${error.message}`, { url, path: error.path, reason: error.reason })
+    }
+  }
+
+  private async fetchBody(url: string): Promise<Uint8Array> {
+    const failed = this.fetchFailure(url)
     const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(this.config.fetchTimeoutMs)])
-    const failed = (reason: string, cause?: unknown): RemoteError =>
-      new RemoteError('plugin-market/fetch-failed', `Could not fetch ${url}: ${reason}`, { url, reason }, { cause })
     const init: RequestInit = { signal, redirect: 'error', headers: { accept: 'application/json' } }
     let response: Response
     try {
@@ -290,12 +353,11 @@ export default class PluginMarket extends TypertRemoteService {
       await response.body?.cancel()
       throw failed(`HTTP ${String(response.status)}`)
     }
-    const bytes = await this.readBody(response, failed)
-    const result = await parseIndexInWorker(bytes, url, this.lifetime.signal).catch((error: unknown) => {
-      throw failed(messageOf(error), error)
-    })
-    if (result.ok) return result.index
-    throw new RemoteError('plugin-market/invalid-index', `${url}: ${result.message}`, { url, path: result.path, reason: result.reason })
+    return await this.readBody(response, failed)
+  }
+
+  private fetchFailure(url: string): (reason: string, cause?: unknown) => RemoteError {
+    return (reason, cause) => new RemoteError('plugin-market/fetch-failed', `Could not fetch ${url}: ${reason}`, { url, reason }, { cause })
   }
 
   /** Read the whole body, refusing it as soon as it exceeds `maxBytes`. */

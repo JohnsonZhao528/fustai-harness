@@ -11,7 +11,7 @@ const B = 'https://b.example/index.json'
 
 function listing(url: string, title = 'Market', description?: string, fields: Partial<MarketSearchResult> = {}): MarketSearchResult {
   const metadata = { categories: {}, labels: {}, sortKeys: {} }
-  const page = { fetchedAt: 1, entries: [], total: 0, nextOffset: null }
+  const page = { fetchedAt: 1, entries: [], total: 0, pluginCount: 0, loaded: 0, complete: true, nextOffset: null }
   return { url, title, ...description === undefined ? {} : { description }, metadata, ...page, ...fields }
 }
 
@@ -25,7 +25,10 @@ function catalog(count: number, fetchedAt = 1) {
     const names = Array.from({ length: count }, (_unused, position) => `p${String(position)}`)
     const page = names.slice(query.offset, query.offset + query.limit)
     const next = query.offset + page.length
-    return ok(listing(url, 'A', undefined, { fetchedAt, entries: page.map(plugin), total: count, nextOffset: next < count ? next : null }))
+    return ok(listing(url, 'A', undefined, {
+      fetchedAt, entries: page.map(plugin), total: count, pluginCount: count, loaded: count, complete: true,
+      nextOffset: next < count ? next : null,
+    }))
   }
 }
 

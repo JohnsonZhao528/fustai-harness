@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MarketIndexError, marketInstallTarget, parseMarketIndex } from '../src/index.ts'
+import { MarketIndexError, marketInstallTarget, parseMarketIndex, parseMarketIndexDocument, parseMarketIndexHeader, parseMarketIndexPage } from '../src/index.ts'
 
 const INDEX_URL = 'https://market.example/dsh/index.json'
 const COMMIT = '3f9c2e1d8a4b6c0e7f1a2b3c4d5e6f708192a3b4'
@@ -263,6 +263,99 @@ describe('parseMarketIndex', () => {
   it('rejects a file-origin icon resolved against a file index', () => {
     expect(() => parseMarketIndex(document({ plugins: [entry({ icon: 'a.png' })] }), 'file:///srv/index.json'))
       .toThrow('$.plugins[0].icon must resolve to https or the index origin')
+  })
+})
+
+function violation(read: () => unknown): string {
+  try {
+    read()
+  } catch (error) {
+    if (error instanceof MarketIndexError) return error.message
+    throw error
+  }
+  throw new Error('document was accepted')
+}
+
+function header(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    format: 2,
+    title: 'Example Market',
+    pages: ['pages/1.json', 'pages/2.json', 'https://cdn.example/p/3.json'],
+    pluginCount: 3,
+    metadata: { labels: { official: { title: 'Official' } } },
+    ...overrides,
+  }
+}
+
+describe('parseMarketIndexHeader', () => {
+  it('accepts a header, resolves page references, and fills absent members', () => {
+    expect(parseMarketIndexHeader(header({ description: 'Split', metadata: undefined }), INDEX_URL)).toEqual({
+      format: 2,
+      title: 'Example Market',
+      description: 'Split',
+      metadata: { categories: {}, labels: {}, sortKeys: {} },
+      pages: ['https://market.example/dsh/pages/1.json', 'https://market.example/dsh/pages/2.json', 'https://cdn.example/p/3.json'],
+      pluginCount: 3,
+    })
+  })
+
+  it('rejects a malformed header', () => {
+    const read = (overrides: Record<string, unknown>): string => violation(() => parseMarketIndexHeader(header(overrides), INDEX_URL))
+    expect(read({ format: 1 })).toBe('$.format must be 2')
+    expect(read({ title: undefined })).toBe('$.title must be an object')
+    expect(read({ pages: 'pages/1.json' })).toBe('$.pages must be an array')
+    expect(read({ pages: ['pages/1.json', 'pages/1.json'] }))
+      .toBe('$.pages[1] duplicates https://market.example/dsh/pages/1.json')
+    expect(read({ pages: [1] })).toBe('$.pages[0] must be a string with a non-whitespace character')
+    expect(read({ pages: ['http://cdn.example/p.json'] })).toBe('$.pages[0] must resolve to https or the index origin')
+    expect(read({ pages: ['https://['] })).toBe('$.pages[0] must be a URL reference')
+    for (const pluginCount of [-1, 1.5, '3', undefined]) {
+      expect(read({ pluginCount })).toBe('$.pluginCount must be a non-negative integer')
+    }
+    expect(read({ metadata: { labels: { official: {} } } })).toBe('$.metadata.labels.official.title must be an object')
+    expect(violation(() => parseMarketIndexHeader(header(), 'index.json'))).toBe('$ index URL "index.json" must be an absolute URL')
+  })
+})
+
+describe('parseMarketIndexDocument', () => {
+  it('dispatches on the format and rejects any other value', () => {
+    expect(parseMarketIndexDocument(document(), INDEX_URL)).toMatchObject({ format: 1 })
+    expect(parseMarketIndexDocument(header(), INDEX_URL)).toMatchObject({ format: 2, pluginCount: 3 })
+    expect(violation(() => parseMarketIndexDocument({ format: 3 }, INDEX_URL))).toBe('$.format must be 1 or 2')
+    expect(violation(() => parseMarketIndexDocument([], INDEX_URL))).toBe('$ must be an object')
+    expect(violation(() => parseMarketIndexDocument(header(), 'index.json'))).toBe('$ index URL "index.json" must be an absolute URL')
+  })
+})
+
+describe('parseMarketIndexPage', () => {
+  const metadata = parseMarketIndexHeader(header(), INDEX_URL).metadata
+
+  it('accepts plugins, resolves their references against the index URL, and drops unknown members', () => {
+    const page = parseMarketIndexPage({
+      format: 2,
+      extra: true,
+      plugins: [entry({ icon: 'icons/foo.svg', metadata: { labels: ['official'] }, unknown: 1 })],
+    }, INDEX_URL, metadata)
+    expect(page).toEqual({
+      format: 2,
+      plugins: [{
+        name: '@scope/dsh-foo',
+        icon: 'https://market.example/dsh/icons/foo.svg',
+        versions: [{ version: '1.2.3', publishTimestamp: 1790476800, engines: {}, source: { type: 'npm' } }],
+        metadata: { keywords: [], labels: ['official'], sortKeys: {} },
+      }],
+    })
+  })
+
+  it('rejects a malformed page', () => {
+    const read = (value: unknown): string => violation(() => parseMarketIndexPage(value, INDEX_URL, metadata))
+    expect(read({ format: 1, plugins: [] })).toBe('$.format must be 2')
+    expect(read({ format: 2, plugins: {} })).toBe('$.plugins must be an array')
+    expect(read({ format: 2, plugins: [entry(), entry()] })).toBe('$.plugins[1].name duplicates @scope/dsh-foo')
+    expect(read({ format: 2, plugins: [entry({ metadata: { labels: ['missing'] } })] }))
+      .toBe('$.plugins[0].metadata.labels[0] references undeclared id "missing"')
+    expect(violation(() => parseMarketIndexPage({ format: 2, plugins: [] }, 'index.json', metadata)))
+      .toBe('$ index URL "index.json" must be an absolute URL')
   })
 })
 

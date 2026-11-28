@@ -1,5 +1,5 @@
 ---
-description: "供 DSH 读取器和索引生成器使用的插件市场索引格式 1 校验与安装参数。"
+description: "供 DSH 读取器和索引生成器使用的插件市场索引格式 1 与 2 校验及安装参数。"
 kind: "package-library"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-library"
 
 ## 概述
 
-插件市场索引格式 1 的校验器，没有运行时依赖。插件市场索引是一份 JSON 文件，列出可安装的 DSH 组合包（bundle）及其展示元数据。[格式 Agent Note](../../../.agents/notes/implemented/feature/2026-10-02-plugin-market-index-format.zh.md) 定义该文档；本包是其可执行的规则集。DSH 的 [`dsh-plugin-market`](../../boot/plugin-market/README.zh.md) 用它读取索引，索引生成器在发布前用它校验输出。
+插件市场索引格式 1 与 2 的校验器，没有运行时依赖：格式 1 在一份文件中列出可安装的 DSH 组合包（bundle）及其展示元数据，格式 2 的头部文档列出存放这些组合包的分页文档。[格式 Agent Note](../../../.agents/notes/implemented/feature/2026-10-02-plugin-market-index-format.zh.md) 定义这两种格式；本包是其可执行的规则集。DSH 的 [`dsh-plugin-market`](../../boot/plugin-market/README.zh.md) 用它读取索引，索引生成器在发布前用它校验输出。
 
 ## 目录
 
@@ -28,6 +28,8 @@ kind: "package-library"
 
 先把获取到的文档解析为 JSON，再把该值和读取它的 URL 传给 `parseMarketIndex`。遇到第一条被违反的规则时，它抛出 `MarketIndexError`，并附带违规值的 JSON 路径。成功的结果会丢弃格式未定义的成员，用空值填充缺失的 `metadata` 分组、`keywords`、`labels`、`sortKeys` 和 `engines`，按 SemVer 优先级降序排列每个插件的 `versions`，并把每个相对 `icon` 引用替换为其绝对 URL。
 
+分页市场使用 `parseMarketIndexDocument`：它按 `format` 返回 `MarketIndex` 或 `MarketIndexHeader`。再用 `parseMarketIndexPage(value, indexUrl, header.metadata)` 读取每个分页文档：它校验单个分页，基于索引 URL 解析相对引用，并拒绝该分页内的重复名称。跨分页的名称唯一性和各分页总数与 `pluginCount` 的相等性由调用方检查，因为单个分页看不到其他分页。
+
 使用 `marketInstallTarget(name, version)` 安装一个版本：它返回精确的 pnpm spec（npm 为 `name@version`，Git 为固定到提交、可带 `path:` 参数的 `git+https` URL），该版本指定了 registry 时还返回首先询问的 registry。
 
 -----
@@ -36,16 +38,19 @@ kind: "package-library"
 ## API
 
 ```ts
-import { MarketIndexError, marketInstallTarget, parseMarketIndex } from '@deepseek-ai/dsh-plugin-market-index'
+import { MarketIndexError, marketInstallTarget, parseMarketIndex, parseMarketIndexDocument, parseMarketIndexPage } from '@deepseek-ai/dsh-plugin-market-index'
 ```
 
 | 导出 | 作用 |
 |---|---|
 | `parseMarketIndex(value, indexUrl)` | 经过校验的 `MarketIndex`；遇到第一条被违反的规则时抛出 `MarketIndexError`。 |
+| `parseMarketIndexDocument(value, indexUrl)` | 按 `format` 返回 `MarketIndex` 或 `MarketIndexHeader`。 |
+| `parseMarketIndexHeader(value, indexUrl)` | 经过校验的 `MarketIndexHeader`；`format` 不是 2 时抛出。 |
+| `parseMarketIndexPage(value, indexUrl, metadata)` | 格式 2 索引中经过校验的单个 `MarketIndexPage`。 |
 | `marketInstallTarget(name, version)` | 安装该精确版本的 `{ spec, registry? }`。 |
 | `MarketIndexError` | 携带 `path` 和 `reason` 的校验失败。 |
 | `MAX_INLINE_ICON_BYTES` | 内联 `data:` 图标解码后载荷的最大字节数，即 32 KiB。 |
-| `MarketIndex`, `MarketPlugin`, `MarketVersion`, `MarketEngines`, `MarketSource`, `MarketRepository`, `MarketIndexMetadata`, `MarketPluginMetadata`, `MarketDeclaration`, `MarketSortKeyDeclaration`, `MarketInstallTarget` | 经过校验的记录类型。 |
+| `MarketIndex`, `MarketIndexHeader`, `MarketIndexDocument`, `MarketIndexPage`, `MarketPlugin`, `MarketVersion`, `MarketEngines`, `MarketSource`, `MarketRepository`, `MarketIndexMetadata`, `MarketPluginMetadata`, `MarketDeclaration`, `MarketSortKeyDeclaration`, `MarketInstallTarget` | 经过校验的记录类型。 |
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -61,7 +66,8 @@ import { MarketIndexError, marketInstallTarget, parseMarketIndex } from '@deepse
 <a id="known-limitations-and-deferred-work"></a>
 
 - **不检查生成器义务**——校验器无法验证 `name`、`version`、`publishTimestamp`、`engines.dsh` 或展示字段是否与其描述的包一致，也无法验证该包是否声明了组合包。
-- **没有大小上限**——调用方在解析前限制文档大小。
+- **分页单独校验**——一个分页在缺少其他分页时也能通过校验，因此调用方负责跨分页的唯一名称和头部的 `pluginCount`。
+- **没有大小上限**——调用方在解析前限制每份文档的大小。
 
 <a id="dev-note"></a>
 ### 开发备注

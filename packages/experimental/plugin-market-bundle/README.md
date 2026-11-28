@@ -9,7 +9,9 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This optional bundle mounts custom plugin markets: the Host [`pluginMarket`](../../boot/plugin-market/README.md) service, which reads the plugin market indexes the user adds, and the Web [Discover tab](../../client/ui-plugin-market/README.md) of the Plugins page. Shipped profiles leave it disabled.
+This optional bundle mounts custom plugin markets: the Host [`pluginMarket`](../../boot/plugin-market/README.md) service, which reads the plugin market indexes the user adds and the mirrored Awesome DSH Plugin community index that this bundle lists first, and the Web [Discover tab](../../client/ui-plugin-market/README.md) of the Plugins page. Shipped profiles leave it disabled.
+
+The configured source serves a format-2 index (`index.v2.json` plus `pages/*.json`), so Discover downloads only the pages it shows; the mirror also keeps `index.json` as a format-1 index for DSH versions that predate paged reads.
 
 ## Table of Contents
 
@@ -24,7 +26,7 @@ This optional bundle mounts custom plugin markets: the Host [`pluginMarket`](../
 <a id="use-this-package"></a>
 ## Use this package
 
-Open **Plugins** in the Web sidebar, select **More** beside **Experimental plugins**, and switch on **Custom plugin markets**; once on, it also appears on the main list. The page then shows the **Installed** and **Discover** tabs; **Discover** adds index sources and installs their bundles. Switching the bundle off removes the Discover tab and the `plugin_market` tool; the saved index sources stay in the profile.
+Open **Plugins** in the Web sidebar, select **More** beside **Experimental plugins**, and switch on **Custom plugin markets**; once on, it also appears on the main list. The page then shows the **Installed** and **Discover** tabs; **Discover** opens on the Awesome DSH Plugin community index, the catalog the popular `dshmarket` plugin shows, so it lists plugins without any setup, and it adds further index sources and installs their bundles. Switching the bundle off removes the Discover tab and the `plugin_market` tool; the saved index sources stay in the profile.
 
 -----
 
@@ -53,7 +55,7 @@ Switching the bundle on or off adds or removes one tool schema in Creator sessio
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- There is no official market; Discover lists only the index sources the user adds.
+- There is no official marketplace service. Discover lists the mirrored community **Awesome DSH Plugin** index that this bundle configures, the same catalog the `dshmarket` plugin shows, plus any index sources the user adds.
 
 -----
 

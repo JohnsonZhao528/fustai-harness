@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>FustAI Harness - 中聚慧办公智能体 | 下载</title>
+<style>
+:root {
+  --bg: #050810;
+  --bg2: #0a1225;
+  --panel: rgba(18, 28, 50, 0.7);
+  --line: rgba(120, 160, 255, 0.12);
+  --primary: #00e5ff;
+  --secondary: #7c5cff;
+  --accent: #00ffa3;
+  --text: #eaf0ff;
+  --muted: #8a93ad;
+  --radius: 16px;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.7;
+  overflow-x: hidden;
+  min-height: 100vh;
+}
+a { color: inherit; text-decoration: none; }
+.wrap { max-width: 480px; margin: 0 auto; padding: 0 20px; }
+
+/* Hero */
+.hero { padding: 60px 0 40px; text-align: center; position: relative; }
+.hero::before {
+  content: ''; position: absolute;
+  top: -100px; left: 50%; transform: translateX(-50%);
+  width: 380px; height: 380px;
+  background: radial-gradient(circle, rgba(94,130,228,.12) 0%, transparent 70%);
+  pointer-events: none;
+}
+.logo { width: 80px; height: 80px; margin: 0 auto 20px; border-radius: 20px; overflow: hidden; box-shadow: 0 8px 32px rgba(30,56,132,.4); }
+.logo svg { display: block; width: 100%; height: 100%; }
+.hero h1 {
+  font-size: 26px; font-weight: 700;
+  background: linear-gradient(120deg, var(--primary), var(--secondary) 50%, var(--accent));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  margin-bottom: 6px;
+}
+.hero .subtitle { font-size: 15px; font-weight: 500; color: var(--text); margin-bottom: 8px; }
+.hero .tagline { font-size: 14px; color: var(--muted); max-width: 320px; margin: 0 auto; }
+
+/* Download Cards */
+.dl-section { padding: 20px 0 40px; }
+.dl-card {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 24px; margin-bottom: 16px;
+  backdrop-filter: blur(12px);
+}
+.dl-card .platform { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.dl-card .platform-icon {
+  width: 40px; height: 40px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center; font-size: 20px;
+}
+.dl-card .platform-icon.win { background: rgba(0,229,255,.12); }
+.dl-card .platform-icon.android { background: rgba(0,255,163,.12); }
+.dl-card .platform-name { font-weight: 600; font-size: 16px; }
+.dl-card .platform-ver { font-size: 12px; color: var(--muted); }
+.dl-card .platform-size { font-size: 12px; color: var(--muted); margin-left: auto; }
+.dl-btn {
+  display: block; width: 100%; padding: 14px; border-radius: 12px;
+  text-align: center; font-size: 15px; font-weight: 600;
+  transition: transform .15s, box-shadow .15s;
+}
+.dl-btn:active { transform: scale(.97); }
+.dl-btn.primary {
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
+  color: #fff; box-shadow: 0 4px 20px rgba(0,229,255,.25);
+}
+.dl-btn.accent {
+  background: linear-gradient(135deg, var(--accent), #00c8ff);
+  color: #050810; box-shadow: 0 4px 20px rgba(0,255,163,.2);
+}
+
+/* Features */
+.section { padding: 40px 0; }
+.section-title {
+  font-size: 20px; font-weight: 700; margin-bottom: 24px;
+  padding-left: 12px; border-left: 3px solid var(--primary);
+}
+.feature-list { display: flex; flex-direction: column; gap: 14px; }
+.feature-row {
+  display: flex; align-items: flex-start; gap: 14px;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 12px; padding: 16px;
+}
+.feature-row .icon { font-size: 22px; flex-shrink: 0; margin-top: 2px; }
+.feature-row .body { flex: 1; }
+.feature-row .title { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+.feature-row .desc { font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+/* Modes */
+.mode-card {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 20px; margin-bottom: 14px;
+  position: relative; overflow: hidden;
+}
+.mode-card::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+}
+.mode-card.desktop::before { background: linear-gradient(90deg, var(--primary), var(--secondary)); }
+.mode-card.remote::before { background: linear-gradient(90deg, var(--secondary), #ff6b9d); }
+.mode-card.local::before { background: linear-gradient(90deg, var(--accent), #00c8ff); }
+.mode-badge {
+  display: inline-block; font-size: 11px; font-weight: 600;
+  padding: 3px 10px; border-radius: 20px; margin-bottom: 10px;
+}
+.mode-card.desktop .mode-badge { background: rgba(0,229,255,.12); color: var(--primary); }
+.mode-card.remote .mode-badge { background: rgba(124,92,255,.12); color: var(--secondary); }
+.mode-card.local .mode-badge { background: rgba(0,255,163,.12); color: var(--accent); }
+.mode-card h3 { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
+.mode-card p { font-size: 13px; color: var(--muted); line-height: 1.6; }
+
+/* WeChat */
+.wechat-box {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 24px;
+}
+.wechat-box h3 { font-size: 16px; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
+.wechat-box .wx-icon {
+  width: 28px; height: 28px; background: #07c160; border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px; color: #fff; font-weight: 700;
+}
+.wechat-steps { list-style: none; counter-reset: step; }
+.wechat-steps li {
+  counter-increment: step; padding: 10px 0 10px 36px;
+  position: relative; font-size: 13px; color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+.wechat-steps li:last-child { border-bottom: none; }
+.wechat-steps li::before {
+  content: counter(step); position: absolute; left: 0; top: 10px;
+  width: 24px; height: 24px; border-radius: 50%;
+  background: rgba(7,193,96,.15); color: #07c160;
+  font-size: 12px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+}
+
+/* Footer */
+.footer { padding: 30px 0 40px; text-align: center; font-size: 11px; color: var(--muted); }
+.footer a { color: var(--primary); }
+
+@media (min-width: 768px) {
+  .wrap { max-width: 560px; }
+  .hero { padding-top: 80px; }
+}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+  <!-- Hero -->
+  <div class="hero">
+    <div class="logo">
+      <svg viewBox="0 0 108 108" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="tile-bg" gradientUnits="userSpaceOnUse" x1="7.57" y1="-5.87" x2="100.43" y2="113.87"><stop offset="0" stop-color="#5E82E4"/><stop offset="1" stop-color="#1E3884"/></linearGradient>
+          <linearGradient id="tail" gradientUnits="userSpaceOnUse" x1="26" y1="24" x2="78" y2="84"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DCE9FF"/></linearGradient>
+          <linearGradient id="fin" gradientUnits="userSpaceOnUse" x1="36" y1="66" x2="40" y2="76"><stop offset="0" stop-color="#F6FAFF"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient>
+          <linearGradient id="belly" gradientUnits="userSpaceOnUse" x1="48" y1="54" x2="60" y2="58"><stop offset="0" stop-color="#C6DAFF"/><stop offset="1" stop-color="#E8F2FF"/></linearGradient>
+          <radialGradient id="bubble" gradientUnits="userSpaceOnUse" cx="66.5" cy="69" r="9.5"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C6DAFF"/></radialGradient>
+        </defs>
+        <path fill="url(#tile-bg)" d="M24.6 0H83.4A24.6 24.6 0 0 1 108 24.6V83.4A24.6 24.6 0 0 1 83.4 108H24.6A24.6 24.6 0 0 1 0 83.4V24.6A24.6 24.6 0 0 1 24.6 0Z"/>
+        <g transform="translate(54 54) scale(1.5) translate(-54 -54)">
+          <path fill="url(#tail)" d="M32 75C32 61 32 47 32 33C32 28 32 28 37 28C47 28 57 28 67 28C72 28 72 28 72 33C72 33.667 72 34.333 72 35C72 40 72 40 67 40C60 40 53 40 46 40C44 40 44 40 44 42C44 44 44 46 44 48C44 50 44 50 46 50C50.333 50 54.667 50 59 50C64 50 64 50 64 55C64 55.667 64 56.333 64 57C64 62 64 62 59 62C54.667 62 50.333 62 46 62C44 62 44 62 44 64C44 67.667 44 71.333 44 75C44 80 44 80 39 80C38.333 80 37.667 80 37 80C32 80 32 80 32 75Z"/>
+          <path fill="url(#fin)" d="M36 74C36 72 36 70 36 68C36 66 36 66 38 66C40 66 40 66 40 68C40 70 40 72 40 74C40 76 40 76 38 76C36 76 36 76 36 74Z"/>
+          <path fill="url(#belly)" d="M48 56C48 54 48 54 50 54C52.667 54 55.333 54 58 54C60 54 60 54 60 56C60 58 60 58 58 58C55.333 58 52.667 58 50 58C48 58 48 58 48 56Z"/>
+          <path fill="url(#bubble)" d="M63 72C63 68.41 65.91 65.5 69.5 65.5C73.09 65.5 76 68.41 76 72C76 75.59 73.09 78.5 69.5 78.5C65.91 78.5 63 75.59 63 72Z"/>
+        </g>
+      </svg>
+    </div>
+    <h1>FustAI Harness</h1>
+    <p class="subtitle">中聚慧办公智能体</p>
+    <p class="tagline">你的 AI 工作搭档 · 帮你查资料、写 PPT、做图片、做统计、开发软件、操作电脑、处理各类日常事务</p>
+  </div>
+
+  <!-- Downloads -->
+  <div class="dl-section">
+    <div class="dl-card">
+      <div class="platform">
+        <div class="platform-icon win">🖥</div>
+        <div>
+          <div class="platform-name">Windows 桌面版</div>
+          <div class="platform-ver">v0.2.6 · x64</div>
+        </div>
+        <div class="platform-size">280 MB</div>
+      </div>
+      <a class="dl-btn primary" href="https://update.fustai.com/fustai-desk/feeds/win-x64/fustai-harness-0.2.6-win-x64-unsigned.exe">下载桌面版</a>
+    </div>
+    <div class="dl-card">
+      <div class="platform">
+        <div class="platform-icon android">📱</div>
+        <div>
+          <div class="platform-name">Android 手机版</div>
+          <div class="platform-ver">v1.1.9 · ARM64</div>
+        </div>
+        <div class="platform-size">216 MB</div>
+      </div>
+      <a class="dl-btn accent" href="https://update.fustai.com/fustai-mobile/fustai-harness-mobile-1.1.9-arm64.apk">下载手机版</a>
+    </div>
+  </div>
+
+  <!-- Features -->
+  <div class="section">
+    <h2 class="section-title">你能用它做什么</h2>
+    <div class="feature-list">
+      <div class="feature-row">
+        <div class="icon">💻</div>
+        <div class="body">
+          <div class="title">写 PPT、做图片、开发软件</div>
+          <div class="desc">一句话生成演示文稿、配图和可运行的软件。从想法到成品，AI 全程帮你落地。</div>
+        </div>
+      </div>
+      <div class="feature-row">
+        <div class="icon">📁</div>
+        <div class="body">
+          <div class="title">整理文件、批量处理</div>
+          <div class="desc">重命名、分类归档、格式转换、提取内容——说一句就能帮你做完。</div>
+        </div>
+      </div>
+      <div class="feature-row">
+        <div class="icon">🌐</div>
+        <div class="body">
+          <div class="title">查资料、操作网页</div>
+          <div class="desc">自动搜索信息、填写表单、抓取数据，把重复的网页操作交给 AI。</div>
+        </div>
+      </div>
+      <div class="feature-row">
+        <div class="icon">🔌</div>
+        <div class="body">
+          <div class="title">接入你自己的模型</div>
+          <div class="desc">DeepSeek、OpenAI、通义千问或任何兼容 API，不绑定厂商，按你的需求选模型。</div>
+        </div>
+      </div>
+      <div class="feature-row">
+        <div class="icon">🛡</div>
+        <div class="body">
+          <div class="title">安全可控、操作可追溯</div>
+          <div class="desc">每一步操作都有记录，敏感操作需要你确认。想撤销随时回放，不怕 AI 乱来。</div>
+        </div>
+      </div>
+      <div class="feature-row">
+        <div class="icon">🧩</div>
+        <div class="body">
+          <div class="title">24+ 能力插件随取随用</div>
+          <div class="desc">语音输入、定时任务、子智能体协作、MCP 工具……按需开启，不用装额外软件。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Three Modes -->
+  <div class="section">
+    <h2 class="section-title">三种模式</h2>
+
+    <div class="mode-card desktop">
+      <span class="mode-badge">模式一</span>
+      <h3>桌面端控制电脑</h3>
+      <p>在电脑上安装桌面版，AI 直接帮你操作这台电脑：写代码、改文件、开浏览器、跑命令。适合开发和日常办公，体验最完整。</p>
+    </div>
+
+    <div class="mode-card remote">
+      <span class="mode-badge">模式二</span>
+      <h3>手机连接操作电脑</h3>
+      <p>手机和电脑登录同一账号，在电脑端开启「手机连接」插件后，手机即可远程指挥电脑干活。出门在外也能让家里的电脑帮你跑任务、改文件、查资料。端到端加密直连，电脑离线自动提示。</p>
+    </div>
+
+    <div class="mode-card local">
+      <span class="mode-badge">模式三</span>
+      <h3>手机独立运行</h3>
+      <p>手机版安装包已内置完整 AI 引擎（DSH Go），无需电脑、无需额外安装，装好就能用手机处理文件、写代码、浏览网页。算力在手机本地，随时随地可用。</p>
+    </div>
+  </div>
+
+  <!-- WeChat Download -->
+  <div class="section">
+    <h2 class="section-title">微信中下载</h2>
+    <div class="wechat-box">
+      <h3><span class="wx-icon">W</span>微信内获取安装包</h3>
+      <ol class="wechat-steps">
+        <li>在微信中打开本页面链接，或扫描朋友分享的二维码</li>
+        <li>点击对应平台的「下载」按钮</li>
+        <li>若微信拦截下载，点击右上角 <strong>···</strong> → 选择「在浏览器打开」</li>
+        <li>浏览器中即可正常下载安装包</li>
+        <li>Android 安装时如提示「未知来源」，在设置中允许即可</li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <div class="footer">
+    <p>FustAI Harness · 由 <a href="https://fustai.com">Fustai</a> 出品</p>
+    <p style="margin-top:6px">基于 DeepSeek Harness 与 DSH Go 构建 · MIT 协议</p>
+  </div>
+
+</div>
+
+</body>
+</html>

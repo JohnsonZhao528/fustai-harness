@@ -1,7 +1,7 @@
 /** Filtering, fuzzy text matching, and ordering of one validated index's plugins. */
 import MiniSearch from 'minisearch'
 import type { LocalizedText } from '@deepseek-ai/dsh-package-manifest'
-import type { MarketDeclaration, MarketIndex, MarketPlugin } from '@deepseek-ai/dsh-plugin-market-index'
+import type { MarketDeclaration, MarketIndexMetadata, MarketPlugin } from '@deepseek-ai/dsh-plugin-market-index'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { MarketQuery } from './types.ts'
 
@@ -28,6 +28,15 @@ function searchTerms(text: string): string[] {
     const chars = Array.from(run)
     return [...chars.slice(1).map((char, position) => `${chars[position] as string}${char}`), chars.at(-1) as string]
   })
+}
+
+/**
+ * Whether text holds a search term; text without letters, marks, or digits matches every plugin.
+ * @param text - queried text.
+ * @returns true when the query narrows the results by text.
+ */
+export function hasSearchTerms(text: string): boolean {
+  return searchTerms(text).length > 0
 }
 
 /** Every language variant of a localized text. */
@@ -58,8 +67,11 @@ const BUILD_CHUNK = 500
 export class MarketSearch {
   private engine: Promise<MiniSearch<SearchDocument>> | undefined
 
-  /** @param index - the validated index to search. */
-  constructor(private readonly index: MarketIndex) {}
+  /**
+   * @param metadata - the index header's declarations, which plugins and queries reference.
+   * @param plugins - the loaded plugins, in index order.
+   */
+  constructor(private readonly metadata: MarketIndexMetadata, private readonly plugins: readonly MarketPlugin[]) {}
 
   /**
    * Select and order the plugins matching a query.
@@ -67,7 +79,7 @@ export class MarketSearch {
    * @returns every matching plugin in result order.
    */
   async select(selection: MarketSelection): Promise<MarketPlugin[]> {
-    const plugins = this.index.plugins
+    const plugins = this.plugins
     const text = selection.text ?? ''
     const scores = new Map<number, number>()
     let positions: number[]
@@ -92,7 +104,7 @@ export class MarketSearch {
   }
 
   private async build(): Promise<MiniSearch<SearchDocument>> {
-    const { categories, labels } = this.index.metadata
+    const { categories, labels } = this.metadata
     const engine = new MiniSearch<SearchDocument>({
       fields: ['name', 'title', 'keywords', 'description', 'author', 'taxonomy'],
       storeFields: [],
@@ -107,7 +119,7 @@ export class MarketSearch {
         combineWith: 'AND',
       },
     })
-    await engine.addAllAsync(this.index.plugins.map((plugin, id): SearchDocument => {
+    await engine.addAllAsync(this.plugins.map((plugin, id): SearchDocument => {
       const { category, keywords } = plugin.metadata
       // parseMarketIndex accepts only declared category and label ids.
       const title = (declarations: Readonly<Record<string, MarketDeclaration>>, id: string): string[] =>
@@ -136,7 +148,7 @@ export class MarketSearch {
       case 'published':
       case 'key': {
         const value = (position: number): number | undefined => {
-          const plugin = this.index.plugins[position] as MarketPlugin
+          const plugin = this.plugins[position] as MarketPlugin
           if (sort.kind === 'published') return Math.max(...plugin.versions.map(version => version.publishTimestamp))
           return Object.hasOwn(plugin.metadata.sortKeys, sort.id) ? plugin.metadata.sortKeys[sort.id] : undefined
         }

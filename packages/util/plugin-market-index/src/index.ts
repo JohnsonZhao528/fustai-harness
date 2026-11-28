@@ -1,19 +1,19 @@
 /**
- * Plugin market index format 1: JSON validation, relative icon resolution, and install arguments.
- * The format is defined by the plugin market index format Agent Note; readers and generators share this validator.
+ * Plugin market index formats 1 and 2: JSON validation, relative reference resolution, and install arguments.
+ * The formats are defined by the plugin market index format Agent Note; readers and generators share this validator.
  * @module @deepseek-ai/dsh-plugin-market-index
  */
 
 import type { LocalizedText } from '@deepseek-ai/dsh-package-manifest'
 import semver from 'semver'
 import type {
-  MarketDeclaration, MarketEngines, MarketIndex, MarketIndexMetadata, MarketInstallTarget, MarketPlugin, MarketPluginMetadata,
-  MarketRepository, MarketSortKeyDeclaration, MarketSource, MarketVersion,
+  MarketDeclaration, MarketEngines, MarketIndex, MarketIndexDocument, MarketIndexHeader, MarketIndexMetadata, MarketIndexPage,
+  MarketInstallTarget, MarketPlugin, MarketPluginMetadata, MarketRepository, MarketSortKeyDeclaration, MarketSource, MarketVersion,
 } from './types.ts'
 
 export type * from './types.ts'
 
-/** An index that violates format 1; `path` is the JSON path of the offending value, such as `$.plugins[0].versions[1].version`. */
+/** An index that violates its format; `path` is the JSON path of the offending value, such as `$.plugins[0].versions[1].version`. */
 export class MarketIndexError extends Error {
   /**
    * @param path - JSON path of the offending value.
@@ -216,6 +216,28 @@ function engines(value: unknown, path: string): MarketEngines {
   return dsh === undefined ? {} : { dsh }
 }
 
+/**
+ * Resolve a reference against the index URL.
+ * @param value - the reference text.
+ * @param path - JSON path of the reference.
+ * @param indexUrl - absolute URL of the index that declares it.
+ * @returns the absolute URL.
+ * @throws {MarketIndexError} when the reference is not a string, does not resolve, or resolves to a protocol other than
+ *   https or to a different origin.
+ */
+function reference(value: unknown, path: string, indexUrl: URL): string {
+  const text = stringAt(value, path)
+  let resolved: URL
+  try {
+    resolved = new URL(text, indexUrl)
+  } catch {
+    // Unresolvable reference: report the rule instead of the parser message.
+    fail(path, 'must be a URL reference')
+  }
+  if (resolved.protocol !== 'https:' && (resolved.origin === 'null' || resolved.origin !== indexUrl.origin)) fail(path, 'must resolve to https or the index origin')
+  return resolved.href
+}
+
 function icon(value: unknown, path: string, indexUrl: URL): string {
   const text = stringAt(value, path)
   if (text.startsWith('data:')) {
@@ -226,15 +248,7 @@ function icon(value: unknown, path: string, indexUrl: URL): string {
     if (bytes > MAX_INLINE_ICON_BYTES) fail(path, `must not exceed ${String(MAX_INLINE_ICON_BYTES / 1024)} KiB of decoded bytes`)
     return text
   }
-  let resolved: URL
-  try {
-    resolved = new URL(text, indexUrl)
-  } catch {
-    // Unresolvable reference: report the rule instead of the parser message.
-    fail(path, 'must be a URL reference')
-  }
-  if (resolved.protocol !== 'https:' && (resolved.origin === 'null' || resolved.origin !== indexUrl.origin)) fail(path, 'must resolve to https or the index origin')
-  return resolved.href
+  return reference(text, path, indexUrl)
 }
 
 function marketVersion(value: unknown, path: string): MarketVersion {
@@ -313,6 +327,79 @@ export function parseMarketIndex(value: unknown, indexUrl: string): MarketIndex 
   const title = localizedText(object.title, '$.title')
   const description = optional(object, 'description', '$', localizedText)
   return { format: 1, title, ...description === undefined ? {} : { description }, metadata, plugins }
+}
+
+/**
+ * Validate the root of a format-2 index, whose pages hold the plugins. Members the format does not define are ignored
+ * and dropped.
+ * @param value - the parsed JSON document.
+ * @param indexUrl - absolute URL the index was read from; page references resolve against it.
+ * @returns the header with absolute page URLs, in index order.
+ * @throws {MarketIndexError} for the first violated rule.
+ */
+export function parseMarketIndexHeader(value: unknown, indexUrl: string): MarketIndexHeader {
+  if (!URL.canParse(indexUrl)) fail('$', `index URL ${JSON.stringify(indexUrl)} must be an absolute URL`)
+  const base = new URL(indexUrl)
+  const object = objectAt(value, '$')
+  if (object.format !== 2) fail('$.format', 'must be 2')
+  const metadata = indexMetadata(object.metadata, '$.metadata')
+  if (!Array.isArray(object.pages)) fail('$.pages', 'must be an array')
+  const seen = new Set<string>()
+  const pages = object.pages.map((entry, position) => {
+    const at = `$.pages[${String(position)}]`
+    const url = reference(entry, at, base)
+    if (seen.has(url)) fail(at, `duplicates ${url}`)
+    seen.add(url)
+    return url
+  })
+  const pluginCount = object.pluginCount
+  if (typeof pluginCount !== 'number' || !Number.isInteger(pluginCount) || pluginCount < 0) {
+    fail('$.pluginCount', 'must be a non-negative integer')
+  }
+  const title = localizedText(object.title, '$.title')
+  const description = optional(object, 'description', '$', localizedText)
+  return { format: 2, title, ...description === undefined ? {} : { description }, metadata, pages, pluginCount }
+}
+
+/**
+ * Validate a parsed index root, dispatching on `format`.
+ * @param value - the parsed JSON document.
+ * @param indexUrl - absolute URL the index was read from.
+ * @returns the format-1 index or the format-2 header.
+ * @throws {MarketIndexError} for the first violated rule.
+ */
+export function parseMarketIndexDocument(value: unknown, indexUrl: string): MarketIndexDocument {
+  if (!URL.canParse(indexUrl)) fail('$', `index URL ${JSON.stringify(indexUrl)} must be an absolute URL`)
+  const object = objectAt(value, '$')
+  if (object.format === 1) return parseMarketIndex(value, indexUrl)
+  if (object.format === 2) return parseMarketIndexHeader(value, indexUrl)
+  return fail('$.format', 'must be 1 or 2')
+}
+
+/**
+ * Validate one page of a format-2 index. Relative references resolve against the index URL, like inline plugins, so
+ * pages can live in a subdirectory. Members the format does not define are ignored and dropped.
+ * @param value - the parsed JSON document.
+ * @param indexUrl - absolute URL of the index the page belongs to.
+ * @param metadata - the header's declarations, which page plugins reference.
+ * @returns the page's plugins, each version list in descending SemVer precedence.
+ * @throws {MarketIndexError} for the first violated rule.
+ */
+export function parseMarketIndexPage(value: unknown, indexUrl: string, metadata: MarketIndexMetadata): MarketIndexPage {
+  if (!URL.canParse(indexUrl)) fail('$', `index URL ${JSON.stringify(indexUrl)} must be an absolute URL`)
+  const base = new URL(indexUrl)
+  const object = objectAt(value, '$')
+  if (object.format !== 2) fail('$.format', 'must be 2')
+  if (!Array.isArray(object.plugins)) fail('$.plugins', 'must be an array')
+  const names = new Set<string>()
+  const plugins = object.plugins.map((entry, position) => {
+    const at = `$.plugins[${String(position)}]`
+    const parsed = plugin(entry, at, metadata, base)
+    if (names.has(parsed.name)) fail(`${at}.name`, `duplicates ${parsed.name}`)
+    names.add(parsed.name)
+    return parsed
+  })
+  return { format: 2, plugins }
 }
 
 /**

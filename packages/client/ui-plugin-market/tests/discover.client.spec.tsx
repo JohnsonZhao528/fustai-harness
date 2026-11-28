@@ -49,6 +49,9 @@ const LISTING: MarketSearchResult = {
   url: A,
   fetchedAt: 1,
   total: 6,
+  pluginCount: 6,
+  loaded: 6,
+  complete: true,
   nextOffset: null,
   title: { en: 'Alpha market', zh: '甲市场' },
   metadata: {
