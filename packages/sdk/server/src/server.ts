@@ -113,7 +113,7 @@ export interface UserQuestionCancelledNotification {
  * @param signal - aborts when this server shuts down.
  * @returns the JSON-RPC result; `undefined` is reported to the host as `{}`.
  */
-export type SdkExtensionHandler = (params: Record<string, unknown>, signal: AbortSignal) => unknown | Promise<unknown>
+export type SdkExtensionHandler = (params: Record<string, unknown>, signal: AbortSignal) => unknown
 
 /** JSON-RPC methods a profile plugin serves beside this server's own surface. */
 export interface SdkExtensionRegistry {
@@ -221,7 +221,7 @@ export class HarnessSdkJsonRpcServer {
       if (method.length === 0 || this.shuttingDown) return
       try {
         this.transport.notify(method, params)
-      } catch (error) {
+      } catch (_error) {
         // The transport is already closed; the emitting plugin must not fail for it.
       }
     }))
@@ -460,11 +460,13 @@ export class HarnessSdkJsonRpcServer {
       ? this.lifetime.signal
       : AbortSignal.any([request.signal, this.lifetime.signal])
     if (signal.aborted) throw new UserQuestionError('SDK user question was cancelled', 'ASK_ABORTED')
+    // The guard above narrows `signal.aborted`; re-read it lazily so the awaited host call can still observe an abort.
+    const isAborted = (): boolean => signal.aborted
     const cancelled = (): void => {
       const payload: UserQuestionCancelledNotification = { requestId: params.requestId, sessionId }
       try {
         this.transport.notify('user-question.cancelled', payload)
-      } catch (error) {
+      } catch (_error) {
         // The host is already unreachable; the request rejection reports the abort.
       }
     }
@@ -495,8 +497,8 @@ export class HarnessSdkJsonRpcServer {
     } catch (error) {
       if (error instanceof UserQuestionError) throw error
       throw new UserQuestionError(
-        signal.aborted ? 'SDK user question was cancelled' : 'SDK host could not answer the user question',
-        signal.aborted ? 'ASK_ABORTED' : 'PROVIDER_ERROR',
+        isAborted() ? 'SDK user question was cancelled' : 'SDK host could not answer the user question',
+        isAborted() ? 'ASK_ABORTED' : 'PROVIDER_ERROR',
         { cause: error },
       )
     } finally {
@@ -689,7 +691,8 @@ export class HarnessSdkJsonRpcServer {
  * @returns the delivery to decide between steering and queueing a turn.
  */
 function promptMode(value: SessionPromptParams['mode']): 'followup' | 'steer' {
-  if (value === undefined || value === 'followup') return 'followup'
-  if (value === 'steer') return 'steer'
+  const mode: string | undefined = value
+  if (mode === undefined || mode === 'followup') return 'followup'
+  if (mode === 'steer') return 'steer'
   throw new TypeError('session/prompt mode must be "followup" or "steer"')
 }

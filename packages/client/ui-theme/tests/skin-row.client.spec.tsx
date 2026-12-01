@@ -19,6 +19,8 @@ afterEach(cleanup)
 
 const COPY: Record<string, string> = {
   'skin.title': 'Skin',
+  'skin.default': 'Default',
+  'skin.default.description': 'Original look · blue accent',
   'skin.a': 'Ink Paper',
   'skin.a.description': 'Warm paper · teal accent',
   'skin.b': 'Edge',
@@ -67,9 +69,10 @@ const pressed = (name: RegExp): string | null =>
   screen.getByRole('button', { name }).getAttribute('aria-pressed')
 
 describe('SkinRow', () => {
-  it('renders the title and three skin cards with the current skin selected', () => {
+  it('renders the title and four skin cards with the current skin selected', () => {
     mount('b')
     expect(screen.getByText('Skin')).toBeDefined()
+    expect(pressed(/Default/)).toBe('false')
     expect(pressed(/Ink Paper/)).toBe('false')
     expect(pressed(/Edge/)).toBe('true')
     expect(pressed(/Air/)).toBe('false')

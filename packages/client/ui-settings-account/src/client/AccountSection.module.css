@@ -8,20 +8,15 @@
   color: var(--dsw-alias-label-primary);
 }
 
-.card,
-.linkCard {
-  padding: 12px 16px;
-  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
-  border-radius: var(--dsw-radius-xl);
-  background: var(--dsw-alias-settings-card-fill);
-}
-
-.card,
-.row {
+.card {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  padding: 12px 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
 }
 
 .identity {
@@ -56,24 +51,10 @@
   font-weight: 500;
 }
 
-.status,
-.secondary {
+.status {
   color: var(--dsw-alias-label-tertiary);
 }
 
-.linkCard {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.row {
-  min-height: 40px;
-  padding: 6px 0;
-  box-sizing: border-box;
-}
-
-.links,
 .actions {
   display: flex;
   justify-content: flex-end;

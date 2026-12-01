@@ -15,7 +15,7 @@ function updateCopy(state: DesktopUpdatePresentation, t: SettingsTranslate): { l
   const labels: Readonly<Record<DesktopUpdatePresentation['phase'], string>> = {
     idle: '',
     checking: t('desktop.update.checking'),
-    available: t('desktop.update.available'),
+    available: state.mandatory === true ? t('desktop.update.mandatory') : t('desktop.update.available'),
     downloading: t('desktop.update.progress', { percent: state.percent ?? 0 }),
     verifying: t('desktop.update.verifying'),
     installing: t('desktop.update.installing'),

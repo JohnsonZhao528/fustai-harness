@@ -103,6 +103,20 @@ async function exitsWithin(exit: Promise<void>, milliseconds: number): Promise<b
   }
 }
 
+/**
+ * Terminates the Host and every process it spawned on Windows, where killing only the direct child leaves
+ * descendants holding files open inside the installed directory.
+ * @param pid - Process id of the running Host child.
+ * @returns Completion of `taskkill`; a missing or already-exited tree resolves without failure.
+ */
+function killWindowsProcessTree(pid: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const killer = spawn('taskkill.exe', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true })
+    killer.once('error', () => { resolve() })
+    killer.once('close', () => { resolve() })
+  })
+}
+
 /** Browser authentication URL reported by the running Web application. */
 export interface DesktopHostReady {
   readonly url: string
@@ -280,7 +294,8 @@ export class DesktopHostProcess {
   }
 
   /**
-   * Request teardown and await child exit, escalating termination when needed.
+   * Request teardown and await child exit, escalating to {@link killWindowsProcessTree} on Windows and to
+   * {@link ChildProcess.kill} elsewhere when the child misses the graceful deadline.
    * @param requireGraceful - Reject update handoff after forced termination or unsuccessful child exit.
    * @returns Completion of owned process teardown. DesktopHostUncleanExitError confirms exit but refuses installation;
    * other failures do not confirm exit.
@@ -293,7 +308,11 @@ export class DesktopHostProcess {
     if (child.connected) child.send({ type: 'shutdown' }, (error) => { if (error !== null) this.fail(error) })
     const exited = this.exitPromise ?? Promise.resolve()
     const graceful = await exitsWithin(exited, 10_000)
-    if (!graceful) child.kill('SIGTERM')
+    if (!graceful) {
+      const pid = child.pid
+      if (process.platform === 'win32' && pid !== undefined) await killWindowsProcessTree(pid)
+      else child.kill('SIGTERM')
+    }
     if (!await exitsWithin(exited, 5_000)) {
       child.kill('SIGKILL')
       if (!await exitsWithin(exited, 5_000)) {

@@ -104,10 +104,12 @@ describe('shared menu material', () => {
   })
 
   it('keeps menu fill and blur tokens owned by the theme on every platform', () => {
+    const themeOwned = (file: string, sheet: string): boolean => file.endsWith(`/ui-theme/src/styles/${sheet}`)
     const failures = packageStylesheets().flatMap(file => parseRules(readFileSync(file, 'utf8'))
       .flatMap(rule => rule.declarations.filter(([name]) =>
-        (['--dsw-specific-menu', '--dsw-menu-surface-fill'].includes(name) && !file.endsWith('/ui-theme/src/styles/design-platform.css'))
-        || (name === '--dsw-menu-backdrop-filter' && !file.endsWith('/ui-theme/src/styles/gradient-shadow-text.css'))))
+        (['--dsw-specific-menu', '--dsw-menu-surface-fill'].includes(name)
+          && !themeOwned(file, 'design-platform.css') && !themeOwned(file, 'skin.css'))
+        || (name === '--dsw-menu-backdrop-filter' && !themeOwned(file, 'gradient-shadow-text.css'))))
       .map(([name]) => `${file}: ${name}`))
     expect(failures).toEqual([])
   })

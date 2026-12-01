@@ -1743,9 +1743,9 @@ describe('desktop main startup', () => {
     const action = invoke(DESKTOP_IPC.updatesOpen, 'app')
     await started.promise
     const repeated = invoke(DESKTOP_IPC.updatesOpen, 'app')
-    await vi.waitFor(() => expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+    await vi.waitFor(() =>{  expect(harness.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
       message: 'Downloading 42%…',
-    })))
+    })) })
     expect(harness.updateDownload).toHaveBeenCalledExactlyOnceWith('1.0.1-nightly.1')
     expect(harness.updateInstall).not.toHaveBeenCalled()
     downloading.resolve({ phase: 'ready', version: '1.0.1-nightly.1' })
@@ -2356,33 +2356,7 @@ it.each(['failed', 'expired'] as const)('focuses DSH once when browser authoriza
   expect(window.focus).toHaveBeenCalledTimes(1)
 })
 
-it('offers a data-root restart once per run when the account declines it', async () => {
-  await import('../src/main.ts')
-  await harness.preparing.promise
-  harness.prepared.resolve()
-  await harness.hostStarted.promise
-  harness.hosts[0]!.ready.resolve()
-  await Promise.resolve(invoke(DESKTOP_IPC.boot))
-  const state: AccountView = {
-    status: 'signed-out', restartRequired: true, attempt: null,
-    links: { usageUrl: 'https://platform.deepseek.com/usage', topUpUrl: 'https://platform.deepseek.com/top_up' },
-  }
-  harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 })
-  harness.publishAccount(state)
-  await vi.advanceTimersByTimeAsync(0)
-  expect(harness.dialog.showMessageBox.mock.lastCall?.at(-1)).toMatchObject({
-    title: en.accountRootRestartTitle, detail: en.accountRootRestartDetail,
-    buttons: [en.accountRootRestartNow, en.accountRootRestartLater],
-  })
-  expect(harness.app.relaunch).not.toHaveBeenCalled()
-  // A restart this process cannot perform stays offered once; the next frame of the same root adds no prompt.
-  harness.dialog.showMessageBox.mockClear()
-  harness.publishAccount(state)
-  await vi.advanceTimersByTimeAsync(0)
-  expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
-})
-
-it('relaunches without a quit confirmation when the data-root restart is accepted', async () => {
+it('relaunches once per run when the account selects another data root', async () => {
   await import('../src/main.ts')
   await harness.preparing.promise
   harness.prepared.resolve()
@@ -2390,17 +2364,16 @@ it('relaunches without a quit confirmation when the data-root restart is accepte
   const host = harness.hosts[0]!
   host.ready.resolve()
   await Promise.resolve(invoke(DESKTOP_IPC.boot))
-  harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
   harness.publishAccount({
     status: 'signed-out', restartRequired: true, attempt: null,
     links: { usageUrl: 'https://platform.deepseek.com/usage', topUpUrl: 'https://platform.deepseek.com/top_up' },
   })
   await vi.advanceTimersByTimeAsync(0)
   expect(harness.app.relaunch).toHaveBeenCalledOnce()
+  expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
   await host.stopping.promise
   host.exited.resolve()
   await harness.quitCompleted.promise
-  expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
 })
 
 it.each([['light', false], ['dark', true]] as const)('opens Platform authorization in the effective %s palette', async (theme, shouldUseDarkColors) => {

@@ -160,6 +160,148 @@ type DomainChanged = DomainChangedPut | DomainChangedDeleted
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxembedding--embeddingservice"></a>
+
+### `ctx.embedding` — `EmbeddingService`
+
+A supplied text embedding provider.
+
+```ts cordis-catalog
+/**
+ * Read current readiness without downloading, loading, or running inference.
+ * @returns the provider's present availability state.
+ */
+status(): EmbeddingAvailability
+
+/**
+ * Embed a batch of texts. Vectors follow the request order and length.
+ * @param request - texts to embed and optional cancellation signal.
+ * @returns model name, shared dimensionality, and one vector per text.
+ */
+embed(request: EmbeddingRequest): Promise<EmbeddingResult>
+```
+
+Source: [`packages/storage/embedding/src/index.ts`](../../packages/storage/embedding/src/index.ts)
+
+<a id="ctxknowledgebase--knowledgebaseservice"></a>
+
+### `ctx.knowledgeBase` — `KnowledgeBaseService`
+
+Create, update, list, and remove durable knowledge base entries.
+
+Writes are validated and normalized here so every reader sees the same tag spelling and the page can trust the payload it receives. With the optional organize model configured, the service also captures durable facts from conversations as they finish, reclassifies legacy entries, and — when `autoRecall` is on — injects the best matches before a turn.
+
+```ts cordis-catalog
+/**
+ * List every entry, most recently updated first.
+ * @returns Entries, the categories they resolve through, and the read time.
+ */
+@Remote('list') async list(): Promise<KnowledgeBaseSnapshot>
+
+/**
+ * Search the entries a caller may see, best matches first. In-process only:
+ * the page filters locally, and the tool layer owns scope resolution.
+ *
+ * When every candidate scores only one content occurrence, the keyword order
+ * carries no signal and the organize model orders the top candidates instead.
+ * A rerank failure keeps the keyword order.
+ *
+ * A mounted embedding provider adds the cosine term, so a paraphrase with no
+ * literal overlap can still reach its entry. Without one — not installed, not
+ * downloaded yet, or a failed call — the query is not embedded and the result
+ * is the keyword order. Search never waits on a model and never fails because
+ * of one.
+ * @param query - Case-insensitive needle; empty keeps every visible entry.
+ * @param options - Allowed scopes, optional category filter, and result limit.
+ * @returns Ranked hits and the pre-limit match count.
+ */
+async search(query: string, options: KnowledgeBaseSearchOptions): Promise<KnowledgeBaseSearchResult>
+
+/**
+ * List the store's categories with the number of entries filed under each,
+ * most-used first. The model-facing search tool reads this to offer the
+ * caller a category filter it could not otherwise know.
+ * @returns Every category with its entry count.
+ */
+async categories(): Promise<KnowledgeBaseCategoryRecord[]>
+
+/**
+ * Create one entry.
+ * @param request - Title, body, tags, and optional category name.
+ * @returns The stored entry or a structured failure.
+ */
+@Remote('create') async create(request: KnowledgeBaseCreateRequest): Promise<KnowledgeBaseMutationResult>
+
+/**
+ * Replace one entry's editable fields.
+ * @param request - Entry id plus the new title, body, tags, and optional category name.
+ * @returns The updated entry or a structured failure.
+ */
+@Remote('update') async update(request: KnowledgeBaseUpdateRequest): Promise<KnowledgeBaseMutationResult>
+
+/**
+ * Delete one entry.
+ * @param request - Entry id.
+ * @returns Success or a structured failure.
+ */
+@Remote('removeEntry') async removeEntry(request: KnowledgeBaseIdRequest): Promise<KnowledgeBaseMutationResult>
+
+/**
+ * Record that the user confirmed one entry is still correct. The entry keeps
+ * its id, body, and source; only the verification instant moves forward, which
+ * raises its derived confidence so a stale rival loses the injection slot.
+ * @param request - Entry id.
+ * @returns The updated entry or a structured failure.
+ */
+@Remote('verify') async verify(request: KnowledgeBaseIdRequest): Promise<KnowledgeBaseMutationResult>
+
+/**
+ * Move every entry from one category to another and drop the emptied one.
+ * An open set needs this: once names come from the model, the same idea can
+ * be filed under two names, and renaming cannot repair that alone.
+ * @param request - Category to empty and the category that keeps its entries.
+ * @returns Success, or a failure when either category is unknown.
+ */
+@Remote('mergeCategory') async mergeCategory(request: KnowledgeBaseMergeCategoryRequest): Promise<KnowledgeBaseMutationResult>
+
+/**
+ * Rename one category. The id survives, so entries keep their filing; a name
+ * that normalizes to another category's name is rejected rather than merged.
+ * @param request - Category id and its new display name.
+ * @returns Success, or a failure when the category is unknown, the name is empty or too long, or another category already uses it.
+ */
+@Remote('renameCategory') async renameCategory(request: KnowledgeBaseRenameCategoryRequest): Promise<KnowledgeBaseMutationResult>
+
+/**
+ * Capture recent conversations and normalize stored entries now: extract
+ * durable facts from conversations whose content changed, fill missing
+ * categories, clean tags, and remove entries that duplicate another entry's
+ * category, scope, title, and body.
+ * @returns Counts describing the pass.
+ */
+@Remote('organize') async organize(): Promise<KnowledgeBaseOrganizeResult>
+
+/**
+ * Suggest near-duplicate entries: pairs in one scope whose stored vectors
+ * reach `semanticThreshold`. Reads rows only, so it never spends a model call
+ * and answers the same way whether or not a provider is mounted now. Nothing
+ * is merged or deleted; the exact-duplicate pass in `organize` remains the only
+ * removal, and this is the fuzzy complement the page can offer as a proposal.
+ * @returns Suggested pairs, strongest similarity first.
+ */
+@Remote('findDuplicates') async findDuplicates(): Promise<KnowledgeBaseDuplicateGroup[]>
+
+/**
+ * Capture now, without waiting for a turn to end.
+ * @param request - One session id, or nothing to scan the most recent conversations;
+ * `force` re-judges a conversation whose content has not changed.
+ * @returns Counts describing the pass.
+ */
+@Remote('capture') async captureNow(request: KnowledgeBaseCaptureRequest): Promise<KnowledgeBaseCaptureResult>
+```
+
+Source: [`packages/storage/knowledge-base/src/index.ts`](../../packages/storage/knowledge-base/src/index.ts)
+
 <a id="ctxstorage--storage"></a>
 
 ### `ctx.storage` — `Storage`
@@ -256,4 +398,25 @@ A domain record or the global singleton changed, emitted once per write strictly
 ```
 
 Source: [`packages/storage/storage-domain/src/events.ts`](../../packages/storage/storage-domain/src/events.ts)
+
+<a id="knowledge-base-events"></a>
+
+### `knowledge-base/*` events
+
+<a id="knowledge-basechanged--emit"></a>
+
+#### `knowledge-base/changed` — emit
+
+A capture pass stored new entries, so an open page can re-read them without waiting for a manual reload.
+
+```ts cordis-catalog
+/**
+ * A capture pass stored new entries, so an open page can re-read them
+ * without waiting for a manual reload.
+ * @mode emit
+ */
+'knowledge-base/changed'(): void
+```
+
+Source: [`packages/storage/knowledge-base/src/types.ts`](../../packages/storage/knowledge-base/src/types.ts)
 <!-- END GENERATED cordis-surface -->

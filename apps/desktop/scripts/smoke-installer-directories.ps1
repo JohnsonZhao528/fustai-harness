@@ -151,7 +151,7 @@ try {
           if (-not $report.Contains($expected)) { throw "Directory smoke $mode report lacks '$expected'" }
         }
         $attempts = ([regex]::Matches($report, 'Windows error: ')).Count - 1
-        $expectedAttempts = if ($mode -ne 'missing-stage') { 10 } else { 1 }
+        $expectedAttempts = if ($mode -ne 'missing-stage') { 20 } else { 1 }
         if ($attempts -ne $expectedAttempts) { throw "Directory smoke $mode recorded $attempts failed attempts, expected $expectedAttempts" }
       } elseif ($reports.Count -ne 0) {
         throw "Directory smoke $mode saved an unexpected extraction report"

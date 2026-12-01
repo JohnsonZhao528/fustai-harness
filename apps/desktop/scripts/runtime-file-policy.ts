@@ -44,5 +44,13 @@ export function desktopRuntimeFileExclusion(
     if (file.endsWith('.pdb')) return 'node-pty debug symbols'
   }
   if (name === '@koromix/koffi-win32-x64' && entry === 'win32_x64/koffi.lib') return 'Koffi import library'
+  if (name === 'onnxruntime-node' && entry.startsWith('bin/napi-v3/')) {
+    const platform = packageParts[nameParts + 2]
+    const arch = packageParts[nameParts + 3]
+    if (platform !== undefined && arch !== undefined
+      && `${platform}-${arch}` !== `${target.platform}-${target.arch}`) {
+      return 'onnxruntime-node other platform'
+    }
+  }
   return undefined
 }

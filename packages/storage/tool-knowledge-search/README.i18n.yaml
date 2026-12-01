@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/storage/tool-knowledge-search/README.md
+/:
+  en: 910641a463586e02
+  zh: d27ae66cf12270e0
+/deepseek-ai-dsh-tool-knowledge-search:
+  en: 3a63a9d0c666cd00
+  zh: e823df335beeb270
+/deepseek-ai-dsh-tool-knowledge-search/summary:
+  en: 4b6fbe5fc9a0b05e
+  zh: fe0c9b0806dafb31
+/deepseek-ai-dsh-tool-knowledge-search/table-of-contents:
+  en: 76368b6b1da79c80
+  zh: 52384aee991ac542
+/deepseek-ai-dsh-tool-knowledge-search/use-this-package:
+  en: 8c700ba743d3cceb
+  zh: e7575299b27450fe
+/deepseek-ai-dsh-tool-knowledge-search/use-this-package/scope-rules:
+  en: 874c210f8f26715a
+  zh: f379f8babf5ed5b2
+/deepseek-ai-dsh-tool-knowledge-search/understand-the-implementation:
+  en: e6af86a1cbfd592a
+  zh: cca83e14691cd99c
+/deepseek-ai-dsh-tool-knowledge-search/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-knowledge-search/model-experience/tool-schema:
+  en: e4c7376d4f29dbd5
+  zh: 6b7a9eaf69c9ea53
+/deepseek-ai-dsh-tool-knowledge-search/model-experience/tool-schema/what-the-model-sees:
+  en: d20ef2d9278a75b1
+  zh: 68081795c093c189
+/deepseek-ai-dsh-tool-knowledge-search/model-experience/tool-schema/token-effect:
+  en: 97cce067584eadff
+  zh: 301f75d94035e934
+/deepseek-ai-dsh-tool-knowledge-search/model-experience/tool-schema/kv-cache-effect:
+  en: 79a20d1db0f4a32e
+  zh: 3753e6b65147bf16
+/deepseek-ai-dsh-tool-knowledge-search/model-experience/tool-call-history-and-result:
+  en: 9717b983b6a857e3
+  zh: 611a2dadf7c0c706
+/deepseek-ai-dsh-tool-knowledge-search/model-experience/tool-call-history-and-result/what-the-model-sees:
+  en: 02efdd386b772ff4
+  zh: 32915c09a0a346c3
+/deepseek-ai-dsh-tool-knowledge-search/model-experience/tool-call-history-and-result/token-effect:
+  en: 556bf264a4296b72
+  zh: 3cd60e888a7595ce
+/deepseek-ai-dsh-tool-knowledge-search/model-experience/tool-call-history-and-result/kv-cache-effect:
+  en: c70b889c71b4efcc
+  zh: 683f359987b2161b
+/deepseek-ai-dsh-tool-knowledge-search/known-limitations-and-deferred-work:
+  en: 3a5da5dbc1fcc0ad
+  zh: 685638edc63d8bc3
+/deepseek-ai-dsh-tool-knowledge-search/known-limitations-and-deferred-work/dev-note:
+  en: 7eb9e9a6813d9215
+  zh: e0f0d4dbdf636c1b

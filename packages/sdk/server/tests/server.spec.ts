@@ -353,12 +353,12 @@ describe('HarnessSdkJsonRpcServer', () => {
 
     expect(followup.mock.calls[0]?.[0].source).toEqual({
       kind: 'user',
-      rpcId: expect.any(String),
+      rpcId: expect.any(String) as string,
       clientTimeZone: 'Asia/Shanghai',
     })
     // A non-canonical zone is dropped rather than carried into durable history.
-    expect(followup.mock.calls[1]?.[0].source).toEqual({ kind: 'user', rpcId: expect.any(String) })
-    expect(followup.mock.calls[2]?.[0].source).toEqual({ kind: 'user', rpcId: expect.any(String) })
+    expect(followup.mock.calls[1]?.[0].source).toEqual({ kind: 'user', rpcId: expect.any(String) as string })
+    expect(followup.mock.calls[2]?.[0].source).toEqual({ kind: 'user', rpcId: expect.any(String) as string })
     await server.shutdown()
   })
 
@@ -1495,7 +1495,7 @@ async function interactionHarness(options: { approvalRequests?: boolean; userQue
     ctx,
     transport,
     server,
-    async cleanup(): Promise<void> {
+    cleanup: async (): Promise<void> => {
       await server.shutdown()
       await ctx.fiber.dispose()
       await rm(storageDir, { recursive: true, force: true })
@@ -1538,7 +1538,7 @@ function askQuestion(ctx: Context, request: AskUserQuestionRequestEvent): Promis
 /** Reject the pending host call once its lifetime aborts. */
 function rejectOnAbort(_params: Record<string, unknown>, signal: AbortSignal | undefined): Promise<unknown> {
   return new Promise((_resolve, reject) => {
-    signal?.addEventListener('abort', () => reject(new Error('host call aborted')), { once: true })
+    signal?.addEventListener('abort', () => { reject(new Error('host call aborted')) }, { once: true })
   })
 }
 
@@ -1683,7 +1683,7 @@ describe('HarnessSdkJsonRpcServer user-question bridge', () => {
       expect(answered).toEqual({ answers: [{ id: 'q1', selected: ['blue'], custom: 'teal' }] })
       expect(transport.requests[0]?.method).toBe('user-question/ask')
       expect(transport.requests[0]?.params).toEqual({
-        requestId: expect.any(String),
+        requestId: expect.any(String) as string,
         sessionId: 'main',
         questions: [{ id: 'q1', question: 'Which color?' }],
       })
@@ -1755,11 +1755,11 @@ describe('HarnessSdkJsonRpcServer user-question bridge', () => {
         agent,
         signal: lifetime.signal,
       })
-      await vi.waitFor(() => expect(transport.requests).toHaveLength(2))
+      await vi.waitFor(() => { expect(transport.requests).toHaveLength(2) })
       lifetime.abort()
       await expect(pending).rejects.toMatchObject({ name: 'UserQuestionError', code: 'ASK_ABORTED' })
       expect(transport.notifications.filter(notification => notification.method === 'user-question.cancelled')).toEqual([
-        { method: 'user-question.cancelled', params: { requestId: expect.any(String), sessionId: 'main' } },
+        { method: 'user-question.cancelled', params: { requestId: expect.any(String) as string, sessionId: 'main' } },
       ])
     } finally {
       await cleanup()
@@ -1778,7 +1778,7 @@ describe('HarnessSdkJsonRpcServer user-question bridge', () => {
         agent,
         signal: lifetime.signal,
       })
-      await vi.waitFor(() => expect(transport.requests).toHaveLength(1))
+      await vi.waitFor(() => { expect(transport.requests).toHaveLength(1) })
       lifetime.abort()
       await expect(pending).rejects.toMatchObject({ code: 'ASK_ABORTED' })
     } finally {
@@ -1792,7 +1792,7 @@ describe('HarnessSdkJsonRpcServer user-question bridge', () => {
       const agent = await startServerAgent(ctx, server)
       transport.responder = rejectOnAbort
       const pending = askQuestion(ctx, { questions: [{ id: 'q1', question: 'Which?' }], agent })
-      await vi.waitFor(() => expect(transport.requests).toHaveLength(1))
+      await vi.waitFor(() => { expect(transport.requests).toHaveLength(1) })
       const rejected = expect(pending).rejects.toMatchObject({ name: 'UserQuestionError', code: 'ASK_ABORTED' })
       await expect(server.shutdown()).resolves.toEqual({})
       await rejected
@@ -1832,7 +1832,7 @@ describe('HarnessSdkJsonRpcServer extension bridge', () => {
       ctx,
       transport,
       server,
-      async cleanup(): Promise<void> {
+      cleanup: async (): Promise<void> => {
         await server.shutdown()
         await ctx.fiber.dispose()
       },
@@ -1865,7 +1865,7 @@ describe('HarnessSdkJsonRpcServer extension bridge', () => {
     const { ctx, transport, cleanup } = await extensionServer()
     transport.notificationFailure = new Error('transport closed')
     try {
-      expect(() => ctx.emit('sdk-extensions/notify', 'account.changed', {})).not.toThrow()
+      expect(() => { ctx.emit('sdk-extensions/notify', 'account.changed', {}) }).not.toThrow()
     } finally {
       await cleanup()
     }

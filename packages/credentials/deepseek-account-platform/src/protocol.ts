@@ -2,6 +2,9 @@
 import { z } from 'zod'
 import type { AccountBonusOrderId, SignInErrorCode } from '@deepseek-ai/dsh-deepseek-account/types'
 
+/** Largest response body this client reads; the account center caps its own replies at the same size. */
+const MAX_RESPONSE_BYTES = 262_144
+
 /** Protocol errors expose a stable code, never a response body or authorization URL. */
 export class PlatformAuthError extends Error {
   /** @param code - safe error classification. */
@@ -204,6 +207,59 @@ function accountHeaders(headers: Record<string, string>, token: string): Record<
 }
 
 /**
+ * One model channel the account shares across its devices.
+ */
+export const modelChannel = z.object({
+  id: z.string().min(1).optional(),
+  label: z.string().optional(),
+  base_url: z.url(),
+  api: z.string().optional(),
+  models: z.array(z.object({ id: z.string().min(1), name: z.string().optional() })).optional(),
+  api_key: z.string().optional(),
+})
+
+/** Model channel a device uploads to the account center. */
+export type ModelChannelUpload = z.input<typeof modelChannel>
+
+/** Model channel the account center returns to a device. */
+export type ModelChannel = z.output<typeof modelChannel>
+
+/** Successful model-channel response. */
+export const modelChannelList = z.object({ channels: z.array(modelChannel) })
+
+/**
+ * Read every model channel the account has collected from its devices.
+ * @param origin - configured origin matching the grant issuer.
+ * @param token - stored account grant.
+ * @param signal - request deadline.
+ * @param headers - deployment headers for this origin.
+ * @returns successful business payload holding the merged channel list.
+ */
+export function requestModelChannels(origin: string, token: string,
+  signal: AbortSignal, headers: Record<string, string>): Promise<unknown> {
+  return platformRequest(`${origin}/api/v0/model-channels`,
+    { method: 'GET', headers: accountHeaders(headers, token) }, signal)
+}
+
+/**
+ * Merge this device's model channels into the account list.
+ * @param origin - configured origin matching the grant issuer.
+ * @param token - stored account grant.
+ * @param channels - routes this device serves, with the keys they resolve to.
+ * @param deleted - endpoints this device removed since its last synchronization.
+ * @param signal - request deadline.
+ * @param headers - deployment headers for this origin.
+ * @returns successful business payload holding the merged list every device adopts.
+ */
+export function uploadModelChannels(origin: string, token: string, channels: readonly ModelChannelUpload[],
+  deleted: readonly string[], signal: AbortSignal, headers: Record<string, string>): Promise<unknown> {
+  return platformRequest(`${origin}/api/v0/model-channels`, {
+    method: 'PUT', headers: { ...accountHeaders(headers, token), 'content-type': 'application/json' },
+    body: JSON.stringify({ channels, deleted }),
+  }, signal)
+}
+
+/**
  * End the Platform session using its existing logout endpoint.
  * @param origin - configured origin matching the grant issuer.
  * @param token - stored account token.
@@ -259,7 +315,7 @@ async function platformRequest(url: string, init: RequestInit, signal: AbortSign
       const next = await reader.read()
       if (next.done) break
       size += next.value.byteLength
-      if (size > 65_536) {
+      if (size > MAX_RESPONSE_BYTES) {
         stage = 'body-limit'
         throw new PlatformAuthError('protocol')
       }

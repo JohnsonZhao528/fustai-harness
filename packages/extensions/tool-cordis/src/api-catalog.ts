@@ -1059,6 +1059,30 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'embedding',
+    summary: 'A supplied text embedding provider.',
+    description: 'A supplied text embedding provider.',
+    methods: [
+      {
+        signature: 'readonly model: EmbeddingModel',
+        description: 'Model identity the provider serves; present once the provider is constructed.',
+        parameters: [],
+      },
+      {
+        signature: 'status(): EmbeddingAvailability',
+        description: 'Read current readiness without downloading, loading, or running inference.',
+        parameters: [],
+        returns: 'the provider\'s present availability state.',
+      },
+      {
+        signature: 'embed(request: EmbeddingRequest): Promise<EmbeddingResult>',
+        description: 'Embed a batch of texts. Vectors follow the request order and length.',
+        parameters: [{ name: 'request', description: 'texts to embed and optional cancellation signal.' }],
+        returns: 'model name, shared dimensionality, and one vector per text.',
+      },
+    ],
+  },
+  {
     key: 'fileReferences',
     summary: 'Host capability for cancellable file-reference discovery.',
     description: 'Host capability for cancellable file-reference discovery.',
@@ -1430,6 +1454,85 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'knowledgeBase',
+    summary: 'Create, update, list, and remove durable knowledge base entries.',
+    description: 'Create, update, list, and remove durable knowledge base entries.\n\nWrites are validated and normalized here so every reader sees the same tag spelling and the page can trust the payload it receives. With the optional organize model configured, the service also captures durable facts from conversations as they finish, reclassifies legacy entries, and — when `autoRecall` is on — injects the best matches before a turn.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') async list(): Promise<KnowledgeBaseSnapshot>',
+        description: 'List every entry, most recently updated first.',
+        parameters: [],
+        returns: 'Entries, the categories they resolve through, and the read time.',
+      },
+      {
+        signature: 'async search(query: string, options: KnowledgeBaseSearchOptions): Promise<KnowledgeBaseSearchResult>',
+        description: 'Search the entries a caller may see, best matches first. In-process only: the page filters locally, and the tool layer owns scope resolution.\n\nWhen every candidate scores only one content occurrence, the keyword order carries no signal and the organize model orders the top candidates instead. A rerank failure keeps the keyword order.\n\nA mounted embedding provider adds the cosine term, so a paraphrase with no literal overlap can still reach its entry. Without one — not installed, not downloaded yet, or a failed call — the query is not embedded and the result is the keyword order. Search never waits on a model and never fails because of one.',
+        parameters: [{ name: 'query', description: 'Case-insensitive needle; empty keeps every visible entry.' }, { name: 'options', description: 'Allowed scopes, optional category filter, and result limit.' }],
+        returns: 'Ranked hits and the pre-limit match count.',
+      },
+      {
+        signature: 'async categories(): Promise<KnowledgeBaseCategoryRecord[]>',
+        description: 'List the store\'s categories with the number of entries filed under each, most-used first. The model-facing search tool reads this to offer the caller a category filter it could not otherwise know.',
+        parameters: [],
+        returns: 'Every category with its entry count.',
+      },
+      {
+        signature: '@Remote(\'create\') async create(request: KnowledgeBaseCreateRequest): Promise<KnowledgeBaseMutationResult>',
+        description: 'Create one entry.',
+        parameters: [{ name: 'request', description: 'Title, body, tags, and optional category name.' }],
+        returns: 'The stored entry or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'update\') async update(request: KnowledgeBaseUpdateRequest): Promise<KnowledgeBaseMutationResult>',
+        description: 'Replace one entry\'s editable fields.',
+        parameters: [{ name: 'request', description: 'Entry id plus the new title, body, tags, and optional category name.' }],
+        returns: 'The updated entry or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'removeEntry\') async removeEntry(request: KnowledgeBaseIdRequest): Promise<KnowledgeBaseMutationResult>',
+        description: 'Delete one entry.',
+        parameters: [{ name: 'request', description: 'Entry id.' }],
+        returns: 'Success or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'verify\') async verify(request: KnowledgeBaseIdRequest): Promise<KnowledgeBaseMutationResult>',
+        description: 'Record that the user confirmed one entry is still correct. The entry keeps its id, body, and source; only the verification instant moves forward, which raises its derived confidence so a stale rival loses the injection slot.',
+        parameters: [{ name: 'request', description: 'Entry id.' }],
+        returns: 'The updated entry or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'mergeCategory\') async mergeCategory(request: KnowledgeBaseMergeCategoryRequest): Promise<KnowledgeBaseMutationResult>',
+        description: 'Move every entry from one category to another and drop the emptied one. An open set needs this: once names come from the model, the same idea can be filed under two names, and renaming cannot repair that alone.',
+        parameters: [{ name: 'request', description: 'Category to empty and the category that keeps its entries.' }],
+        returns: 'Success, or a failure when either category is unknown.',
+      },
+      {
+        signature: '@Remote(\'renameCategory\') async renameCategory(request: KnowledgeBaseRenameCategoryRequest): Promise<KnowledgeBaseMutationResult>',
+        description: 'Rename one category. The id survives, so entries keep their filing; a name that normalizes to another category\'s name is rejected rather than merged.',
+        parameters: [{ name: 'request', description: 'Category id and its new display name.' }],
+        returns: 'Success, or a failure when the category is unknown, the name is empty or too long, or another category already uses it.',
+      },
+      {
+        signature: '@Remote(\'organize\') async organize(): Promise<KnowledgeBaseOrganizeResult>',
+        description: 'Capture recent conversations and normalize stored entries now: extract durable facts from conversations whose content changed, fill missing categories, clean tags, and remove entries that duplicate another entry\'s category, scope, title, and body.',
+        parameters: [],
+        returns: 'Counts describing the pass.',
+      },
+      {
+        signature: '@Remote(\'findDuplicates\') async findDuplicates(): Promise<KnowledgeBaseDuplicateGroup[]>',
+        description: 'Suggest near-duplicate entries: pairs in one scope whose stored vectors reach `semanticThreshold`. Reads rows only, so it never spends a model call and answers the same way whether or not a provider is mounted now. Nothing is merged or deleted; the exact-duplicate pass in `organize` remains the only removal, and this is the fuzzy complement the page can offer as a proposal.',
+        parameters: [],
+        returns: 'Suggested pairs, strongest similarity first.',
+      },
+      {
+        signature: '@Remote(\'capture\') async captureNow(request: KnowledgeBaseCaptureRequest): Promise<KnowledgeBaseCaptureResult>',
+        description: 'Capture now, without waiting for a turn to end.',
+        parameters: [{ name: 'request', description: 'One session id, or nothing to scan the most recent conversations; `force` re-judges a conversation whose content has not changed.' }],
+        returns: 'Counts describing the pass.',
+      },
+    ],
+  },
+  {
     key: 'llm',
     summary: 'The abstract `llm` service: an adapter registry plus a streaming model-call API, interceptable via the `llm/stream` waterfall.',
     description: 'The abstract `llm` service: an adapter registry plus a streaming model-call API, interceptable via the `llm/stream` waterfall.',
@@ -1549,6 +1652,55 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Select a provider by the file\'s extension and run one query. Selection is per-query and order-independent; no match throws `LspError` `LSP_UNAVAILABLE`.',
         parameters: [{ name: 'request', description: 'the normalized query.' }, { name: 'signal', description: 'optional cancellation forwarded to the selected provider.' }],
         returns: 'the normalized, closed-union result.',
+      },
+    ],
+  },
+  {
+    key: 'mcpMarket',
+    summary: 'Install, mount, unmount, and remove MCP servers from configured indexes.',
+    description: 'Install, mount, unmount, and remove MCP servers from configured indexes.\n\nAn install is a durable record plus a runtime `mcp-client` fiber. Unmounting and removal dispose that fiber, which unregisters the server\'s tools; the index remains the only source of connection definitions.',
+    methods: [
+      {
+        signature: '@Remote(\'snapshot\') async snapshot(): Promise<McpMarketSnapshot>',
+        description: 'Read the catalog merged with local install state.',
+        parameters: [],
+        returns: 'Entries and source health.',
+      },
+      {
+        signature: '@Remote(\'refresh\') async refresh(): Promise<McpMarketSnapshot>',
+        description: 'Re-read every index, ignoring the cache.',
+        parameters: [],
+        returns: 'Fresh entries and source health.',
+      },
+      {
+        signature: '@Remote(\'installServer\') async installServer(request: McpMarketIdRequest): Promise<McpMarketMutationResult>',
+        description: 'Install one catalog server and mount it.',
+        parameters: [{ name: 'request', description: 'Catalog id.' }],
+        returns: 'Success with the mount state, or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'removeServer\') async removeServer(request: McpMarketIdRequest): Promise<McpMarketMutationResult>',
+        description: 'Remove one installed server and dispose its mount.',
+        parameters: [{ name: 'request', description: 'Installed server id.' }],
+        returns: 'Success or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'setEnabled\') async setEnabled(request: McpMarketSetEnabledRequest): Promise<McpMarketMutationResult>',
+        description: 'Mount or unmount one installed server.',
+        parameters: [{ name: 'request', description: 'Installed id and desired state.' }],
+        returns: 'Success with the new state, or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'addIndex\') async addIndex(request: McpMarketIndexRequest): Promise<McpMarketMutationResult>',
+        description: 'Add an index URL stored with the market data.',
+        parameters: [{ name: 'request', description: 'Absolute HTTPS index URL.' }],
+        returns: 'Success or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'removeIndex\') async removeIndex(request: McpMarketIndexRequest): Promise<McpMarketMutationResult>',
+        description: 'Remove an index URL added from the page.',
+        parameters: [{ name: 'request', description: 'Index URL to forget.' }],
+        returns: 'Success or a structured failure.',
       },
     ],
   },
@@ -1801,9 +1953,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote async search(url: string, query: MarketQuery): Promise<MarketSearchResult>',
-        description: 'Return one page of the plugins of a configured index that match a query. Concurrent reads of a URL share one fetch; a successful document is reused for `cacheTtlMs` unless `refresh` is set. Matching and ordering read only the document; installation status and compatibility are computed for the returned page on every call.',
+        description: 'Return one page of the plugins of a configured index that match a query. Concurrent reads of a URL share one fetch; a successful document is reused for `cacheTtlMs` unless `refresh` is set. A format-2 index loads only the pages the query needs: index-order paging reads the pages covering the requested window, while text, filters, and other orders read every page first. Matching and ordering read only the loaded plugins; installation status and compatibility are computed for the returned page on every call.',
         parameters: [{ name: 'url', description: 'a configured index URL.' }, { name: 'query', description: 'text, filters, order, page, and whether to bypass the cached document.' }],
-        returns: 'the index header, the page\'s plugins with each plugin\'s default version and installation status and each version\'s compatibility and install arguments, the number of matches, and the next page\'s offset.',
+        returns: 'the index header, the page\'s plugins with each plugin\'s default version and installation status and each version\'s compatibility and install arguments, the number of matching plugins loaded so far, whether every plugin is loaded, and the next page\'s offset.',
         throws: ['{RemoteError} `plugin-market/invalid-query`, `plugin-market/unknown-index`, `plugin-market/invalid-index-url`, `plugin-market/fetch-failed`, or `plugin-market/invalid-index`.'],
       },
       {
@@ -2772,6 +2924,55 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Enumerate plugin-contributed variables without executing their resolvers.',
         parameters: [],
         returns: 'declarations sorted by environment variable name.',
+      },
+    ],
+  },
+  {
+    key: 'skillMarket',
+    summary: 'Install, enable, disable, and remove skills from configured market indexes.',
+    description: 'Install, enable, disable, and remove skills from configured market indexes.\n\nInstallation verifies the declared SHA-256, rejects anything but a plain file/directory tar.gz, validates `SKILL.md`, and only then swaps the directory into the skills root; failures leave the previous copy untouched.',
+    methods: [
+      {
+        signature: '@Remote(\'snapshot\') async snapshot(): Promise<SkillMarketSnapshot>',
+        description: 'Read the catalog merged with local install state.',
+        parameters: [],
+        returns: 'Entries, source health, and the install root.',
+      },
+      {
+        signature: '@Remote(\'refresh\') async refresh(): Promise<SkillMarketSnapshot>',
+        description: 'Re-read every index, ignoring the cache.',
+        parameters: [],
+        returns: 'Fresh entries, source health, and the install root.',
+      },
+      {
+        signature: '@Remote(\'installSkill\') async installSkill(request: SkillMarketInstallRequest): Promise<SkillMarketMutationResult>',
+        description: 'Install or upgrade one catalog skill.',
+        parameters: [{ name: 'request', description: 'Catalog name and optional pinned version.' }],
+        returns: 'The installed version or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'removeSkill\') async removeSkill(request: SkillMarketNameRequest): Promise<SkillMarketMutationResult>',
+        description: 'Remove one installed skill and its record.',
+        parameters: [{ name: 'request', description: 'Installed skill name.' }],
+        returns: 'Success or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'setEnabled\') async setEnabled(request: SkillMarketSetEnabledRequest): Promise<SkillMarketMutationResult>',
+        description: 'Move one installed skill between the enabled and disabled roots.',
+        parameters: [{ name: 'request', description: 'Installed name and desired state.' }],
+        returns: 'Success or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'addIndex\') async addIndex(request: SkillMarketIndexRequest): Promise<SkillMarketMutationResult>',
+        description: 'Add an index URL stored with the market data.',
+        parameters: [{ name: 'request', description: 'Absolute HTTPS index URL.' }],
+        returns: 'Success or a structured failure.',
+      },
+      {
+        signature: '@Remote(\'removeIndex\') async removeIndex(request: SkillMarketIndexRequest): Promise<SkillMarketMutationResult>',
+        description: 'Remove an index URL added from the page.',
+        parameters: [{ name: 'request', description: 'Index URL to forget.' }],
+        returns: 'Success or a structured failure.',
       },
     ],
   },
@@ -4370,6 +4571,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'reloads', description: 'Replaced plugins and their module locations.' }],
   },
   {
+    name: 'knowledge-base/changed',
+    mode: 'emit',
+    signature: '\'knowledge-base/changed\'(): void',
+    summary: 'A capture pass stored new entries, so an open page can re-read them without waiting for a manual reload.',
+    description: 'A capture pass stored new entries, so an open page can re-read them without waiting for a manual reload.',
+    parameters: [],
+  },
+  {
     name: 'llm/adapters-updated',
     mode: 'emit',
     signature: '\'llm/adapters-updated\'(): void',
@@ -4429,9 +4638,9 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'plugin-market/fetch-response',
     mode: 'waterfall',
     signature: '\'plugin-market/fetch-response\'(url: string, init: RequestInit, next: () => Promise<Response>): Promise<Response>',
-    summary: 'The response for one index document read.',
-    description: 'The response for one index document read. Calling `next()` performs the default `fetch`; a listener that answers for a URL itself must return a response for exactly that document and leave `next()` uncalled. A deployment that reaches the configured URL through a mirror answers here instead of configuring the mirror as a second index source.',
-    parameters: [{ name: 'url', description: 'the configured index URL being read.' }, { name: 'init', description: 'the request the default fetch sends, including the abort signal and deadline.' }],
+    summary: 'The response for one index document read: the root document of a configured URL, or one of the pages a format-2 header lists.',
+    description: 'The response for one index document read: the root document of a configured URL, or one of the pages a format-2 header lists. Calling `next()` performs the default `fetch`; a listener that answers for a URL itself must return a response for exactly that document and leave `next()` uncalled. A deployment that reaches the configured URL through a mirror answers here instead of configuring the mirror as a second index source.',
+    parameters: [{ name: 'url', description: 'the index or page URL being read.' }, { name: 'init', description: 'the request the default fetch sends, including the abort signal and deadline.' }],
   },
   {
     name: 'schedule/changed',
@@ -5482,6 +5691,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface EditGoalRequest {\n    readonly objective?: string;\n    readonly maxGoalRounds?: number;\n}',
   },
   {
+    name: 'EmbeddingAvailability',
+    declaration: 'export type EmbeddingAvailability = {\n    state: \'ready\';\n    model: EmbeddingModel;\n} | {\n    state: \'absent\';\n} | {\n    state: \'pending\';\n    step: string;\n} | {\n    state: \'failed\';\n    reason: string;\n};',
+  },
+  {
+    name: 'EmbeddingModel',
+    declaration: 'export interface EmbeddingModel {\n    name: string;\n    revision: string;\n    dimensions: number;\n    license: string;\n    quantized: boolean;\n}',
+  },
+  {
+    name: 'EmbeddingRequest',
+    declaration: 'export interface EmbeddingRequest {\n    texts: readonly string[];\n    signal?: AbortSignal | undefined;\n}',
+  },
+  {
+    name: 'EmbeddingResult',
+    declaration: 'export interface EmbeddingResult {\n    model: string;\n    dimensions: number;\n    vectors: readonly EmbeddingVector[];\n}',
+  },
+  {
+    name: 'EmbeddingVector',
+    declaration: 'export type EmbeddingVector = readonly number[];',
+  },
+  {
     name: 'EncodedFileAttachment',
     declaration: 'export interface EncodedFileAttachment {\n    data: string;\n    name?: string;\n}',
   },
@@ -5918,6 +6147,102 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type JsonValue = null | boolean | number | string | JsonValue[] | {\n    [key: string]: JsonValue;\n};',
   },
   {
+    name: 'KnowledgeBaseCaptureRequest',
+    declaration: 'export interface KnowledgeBaseCaptureRequest {\n    readonly sessionId?: string | undefined;\n    readonly force?: boolean | undefined;\n}',
+  },
+  {
+    name: 'KnowledgeBaseCaptureResult',
+    declaration: 'export interface KnowledgeBaseCaptureResult {\n    readonly captured: number;\n    readonly created: number;\n    readonly redacted: number;\n    readonly unchanged: number;\n    readonly skipped: readonly KnowledgeBaseCaptureSkip[];\n    readonly deferred: number;\n    readonly failed: number;\n    readonly capturedAt: number;\n}',
+  },
+  {
+    name: 'KnowledgeBaseCaptureSkip',
+    declaration: 'export interface KnowledgeBaseCaptureSkip {\n    readonly sessionId: string;\n    readonly title: string;\n    readonly reason: string;\n}',
+  },
+  {
+    name: 'KnowledgeBaseCategoryRecord',
+    declaration: 'export interface KnowledgeBaseCategoryRecord {\n    readonly id: string;\n    readonly name: string;\n    readonly entryCount: number;\n}',
+  },
+  {
+    name: 'KnowledgeBaseCreateRequest',
+    declaration: 'export interface KnowledgeBaseCreateRequest {\n    readonly title: string;\n    readonly content: string;\n    readonly tags: readonly string[];\n    readonly category?: string | undefined;\n    readonly scope?: KnowledgeBaseScopeInput | undefined;\n}',
+  },
+  {
+    name: 'KnowledgeBaseDuplicateEntry',
+    declaration: 'export interface KnowledgeBaseDuplicateEntry {\n    readonly id: string;\n    readonly title: string;\n    readonly scope: KnowledgeBaseScope;\n}',
+  },
+  {
+    name: 'KnowledgeBaseDuplicateGroup',
+    declaration: 'export interface KnowledgeBaseDuplicateGroup {\n    readonly entries: readonly KnowledgeBaseDuplicateEntry[];\n    readonly similarity: number;\n    readonly generatedAt: number;\n}',
+  },
+  {
+    name: 'KnowledgeBaseEntry',
+    declaration: 'export interface KnowledgeBaseEntry {\n    readonly id: string;\n    readonly title: string;\n    readonly content: string;\n    readonly tags: readonly string[];\n    readonly aliases: readonly string[];\n    readonly category: string;\n    readonly categoryName: string;\n    readonly scope: KnowledgeBaseScope;\n    readonly source: KnowledgeBaseEntrySource;\n    readonly originSessionIds: readonly string[];\n    readonly confidence: number;\n    readonly lastVerifiedAt: number | null;\n    readonly projectId: string | null;\n    readonly scopeReason: string | null;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'KnowledgeBaseEntrySource',
+    declaration: 'export type KnowledgeBaseEntrySource = \'user\' | \'capture\';',
+  },
+  {
+    name: 'KnowledgeBaseErrorCode',
+    declaration: 'export type KnowledgeBaseErrorCode = \'not-found\' | \'invalid\' | \'disk\';',
+  },
+  {
+    name: 'KnowledgeBaseFailure',
+    declaration: 'export interface KnowledgeBaseFailure {\n    readonly ok: false;\n    readonly code: KnowledgeBaseErrorCode;\n    readonly message: string;\n}',
+  },
+  {
+    name: 'KnowledgeBaseIdRequest',
+    declaration: 'export interface KnowledgeBaseIdRequest {\n    readonly id: string;\n}',
+  },
+  {
+    name: 'KnowledgeBaseMergeCategoryRequest',
+    declaration: 'export interface KnowledgeBaseMergeCategoryRequest {\n    readonly from: string;\n    readonly to: string;\n}',
+  },
+  {
+    name: 'KnowledgeBaseMutationResult',
+    declaration: 'export type KnowledgeBaseMutationResult = KnowledgeBaseSuccess | KnowledgeBaseFailure;',
+  },
+  {
+    name: 'KnowledgeBaseOrganizeResult',
+    declaration: 'export interface KnowledgeBaseOrganizeResult {\n    readonly scanned: number;\n    readonly imported: number;\n    readonly entriesCreated: number;\n    readonly skipped: readonly KnowledgeBaseCaptureSkip[];\n    readonly deferred: number;\n    readonly categorized: number;\n    readonly tagsNormalized: number;\n    readonly duplicatesRemoved: number;\n    readonly reclassified: number;\n    readonly degraded: number;\n    readonly redacted: number;\n    readonly organizedAt: number;\n}',
+  },
+  {
+    name: 'KnowledgeBaseRenameCategoryRequest',
+    declaration: 'export interface KnowledgeBaseRenameCategoryRequest {\n    readonly id: string;\n    readonly name: string;\n}',
+  },
+  {
+    name: 'KnowledgeBaseScope',
+    declaration: 'export type KnowledgeBaseScope = {\n    readonly kind: \'user\';\n} | {\n    readonly kind: \'project\';\n    readonly workspaceId: WorkspaceId;\n};',
+  },
+  {
+    name: 'KnowledgeBaseScopeInput',
+    declaration: 'export type KnowledgeBaseScopeInput = {\n    readonly kind: \'user\';\n} | {\n    readonly kind: \'project\';\n    readonly workspaceId: string;\n};',
+  },
+  {
+    name: 'KnowledgeBaseSearchHit',
+    declaration: 'export interface KnowledgeBaseSearchHit {\n    readonly id: string;\n    readonly title: string;\n    readonly scope: KnowledgeBaseScope;\n    readonly category: string;\n    readonly categoryName: string;\n    readonly snippet: string;\n    readonly updatedAt: number;\n    readonly superseded: boolean;\n    readonly score: number;\n}',
+  },
+  {
+    name: 'KnowledgeBaseSearchOptions',
+    declaration: 'export interface KnowledgeBaseSearchOptions {\n    readonly categories?: readonly string[] | undefined;\n    readonly categoryWeight?: number | undefined;\n    readonly allowedScopes: readonly KnowledgeBaseScope[];\n    readonly limit?: number | undefined;\n}',
+  },
+  {
+    name: 'KnowledgeBaseSearchResult',
+    declaration: 'export interface KnowledgeBaseSearchResult {\n    readonly hits: readonly KnowledgeBaseSearchHit[];\n    readonly total: number;\n}',
+  },
+  {
+    name: 'KnowledgeBaseSnapshot',
+    declaration: 'export interface KnowledgeBaseSnapshot {\n    readonly entries: readonly KnowledgeBaseEntry[];\n    readonly categories: readonly KnowledgeBaseCategoryRecord[];\n    readonly refreshedAt: number;\n}',
+  },
+  {
+    name: 'KnowledgeBaseSuccess',
+    declaration: 'export interface KnowledgeBaseSuccess {\n    readonly ok: true;\n    readonly entry?: KnowledgeBaseEntry;\n}',
+  },
+  {
+    name: 'KnowledgeBaseUpdateRequest',
+    declaration: 'export interface KnowledgeBaseUpdateRequest extends KnowledgeBaseCreateRequest {\n    readonly id: string;\n}',
+  },
+  {
     name: 'KvFacet',
     declaration: 'export interface KvFacet {\n    open(descriptor: KvUnitDescriptor): Promise<KvUnit>;\n}',
   },
@@ -6127,7 +6452,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MarketSearchResult',
-    declaration: 'export interface MarketSearchResult {\n    readonly url: string;\n    readonly title: LocalizedText;\n    readonly description?: LocalizedText;\n    readonly metadata: MarketIndexMetadata;\n    readonly fetchedAt: number;\n    readonly entries: readonly MarketListingEntry[];\n    readonly total: number;\n    readonly nextOffset: number | null;\n}',
+    declaration: 'export interface MarketSearchResult {\n    readonly url: string;\n    readonly title: LocalizedText;\n    readonly description?: LocalizedText;\n    readonly metadata: MarketIndexMetadata;\n    readonly fetchedAt: number;\n    readonly entries: readonly MarketListingEntry[];\n    readonly total: number;\n    readonly pluginCount: number;\n    readonly loaded: number;\n    readonly complete: boolean;\n    readonly nextOffset: number | null;\n}',
   },
   {
     name: 'MarketSort',
@@ -6138,16 +6463,64 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MarketSortKeyDeclaration {\n    readonly title: LocalizedText;\n    readonly order: \'asc\' | \'desc\';\n}',
   },
   {
-    name: 'MarketSource',
-    declaration: 'export type MarketSource = {\n    readonly type: \'npm\';\n    readonly registry?: string;\n} | {\n    readonly type: \'git\';\n    readonly url: string;\n    readonly commit: string;\n    readonly path?: string;\n};',
-  },
-  {
     name: 'MarketVersion',
     declaration: 'export interface MarketVersion {\n    readonly version: string;\n    readonly publishTimestamp: number;\n    readonly source: MarketSource;\n    readonly engines: MarketEngines;\n}',
   },
   {
     name: 'MatcherValue',
     declaration: 'export type MatcherValue = string | number | boolean | null | RegExp | readonly (string | number | boolean | null)[];',
+  },
+  {
+    name: 'McpMarketCategory',
+    declaration: 'export type McpMarketCategory = \'dev\' | \'browser\' | \'data\' | \'search\' | \'office\' | \'cloud\' | \'design\' | \'business\' | \'ai\' | \'security\' | \'other\';',
+  },
+  {
+    name: 'McpMarketEntry',
+    declaration: 'export interface McpMarketEntry {\n    readonly id: string;\n    readonly title: string;\n    readonly description: string;\n    readonly category: McpMarketCategory;\n    readonly tags: readonly string[];\n    readonly author?: string;\n    readonly homepage?: string;\n    readonly server: McpMarketServerDefinition;\n    readonly installed: boolean;\n    readonly enabled?: boolean;\n    readonly installedAt?: number;\n    readonly startupError?: string;\n}',
+  },
+  {
+    name: 'McpMarketErrorCode',
+    declaration: 'export type McpMarketErrorCode = \'unknown-server\' | \'invalid-index\' | \'source-rejected\' | \'download-failed\' | \'not-installed\' | \'startup-failed\' | \'busy\' | \'disk\';',
+  },
+  {
+    name: 'McpMarketFailure',
+    declaration: 'export interface McpMarketFailure {\n    readonly ok: false;\n    readonly code: McpMarketErrorCode;\n    readonly message: string;\n}',
+  },
+  {
+    name: 'McpMarketIdRequest',
+    declaration: 'export interface McpMarketIdRequest {\n    readonly id: string;\n}',
+  },
+  {
+    name: 'McpMarketIndexRequest',
+    declaration: 'export interface McpMarketIndexRequest {\n    readonly url: string;\n}',
+  },
+  {
+    name: 'McpMarketMutationResult',
+    declaration: 'export type McpMarketMutationResult = McpMarketSuccess | McpMarketFailure;',
+  },
+  {
+    name: 'McpMarketServerDefinition',
+    declaration: 'export interface McpMarketServerDefinition {\n    readonly transport: McpMarketTransport;\n    readonly command?: string | undefined;\n    readonly args?: readonly string[] | undefined;\n    readonly env?: Readonly<Record<string, string>> | undefined;\n    readonly cwd?: string | undefined;\n    readonly url?: string | undefined;\n    readonly headers?: Readonly<Record<string, string>> | undefined;\n    readonly toolCallTimeoutMs?: number | undefined;\n}',
+  },
+  {
+    name: 'McpMarketSetEnabledRequest',
+    declaration: 'export interface McpMarketSetEnabledRequest {\n    readonly id: string;\n    readonly enabled: boolean;\n}',
+  },
+  {
+    name: 'McpMarketSnapshot',
+    declaration: 'export interface McpMarketSnapshot {\n    readonly entries: readonly McpMarketEntry[];\n    readonly sources: readonly McpMarketSource[];\n    readonly refreshedAt: number;\n}',
+  },
+  {
+    name: 'McpMarketSource',
+    declaration: 'export interface McpMarketSource {\n    readonly url: string;\n    readonly error?: string;\n}',
+  },
+  {
+    name: 'McpMarketSuccess',
+    declaration: 'export interface McpMarketSuccess {\n    readonly ok: true;\n    readonly id: string;\n    readonly enabled?: boolean;\n}',
+  },
+  {
+    name: 'McpMarketTransport',
+    declaration: 'export type McpMarketTransport = \'stdio\' | \'streamable-http\';',
   },
   {
     name: 'McpResourceProvider',
@@ -6991,7 +7364,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SdkExtensionHandler',
-    declaration: 'export type SdkExtensionHandler = (params: Record<string, unknown>, signal: AbortSignal) => unknown | Promise<unknown>;',
+    declaration: 'export type SdkExtensionHandler = (params: Record<string, unknown>, signal: AbortSignal) => unknown;',
   },
   {
     name: 'SearchFileMatches',
@@ -7708,6 +8081,58 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SkillLookupOptions',
     declaration: 'export interface SkillLookupOptions {\n    readonly cwd?: string | undefined;\n    readonly signal?: AbortSignal | undefined;\n}',
+  },
+  {
+    name: 'SkillMarketCategory',
+    declaration: 'export type SkillMarketCategory = \'writing\' | \'coding\' | \'data\' | \'office\' | \'marketing\' | \'design\' | \'research\' | \'life\' | \'other\';',
+  },
+  {
+    name: 'SkillMarketEntry',
+    declaration: 'export interface SkillMarketEntry {\n    readonly name: string;\n    readonly version: string;\n    readonly title: string;\n    readonly description: string;\n    readonly category: SkillMarketCategory;\n    readonly tags: readonly string[];\n    readonly author?: string;\n    readonly license: string;\n    readonly homepage?: string;\n    readonly bytes?: number;\n    readonly sha256: string;\n    readonly packageUrl: string;\n    readonly permissions?: SkillMarketPermissions;\n    readonly installedVersion?: string;\n    readonly enabled?: boolean;\n    readonly updateAvailable: boolean;\n}',
+  },
+  {
+    name: 'SkillMarketErrorCode',
+    declaration: 'export type SkillMarketErrorCode = \'unknown-skill\' | \'version-unavailable\' | \'source-rejected\' | \'download-failed\' | \'integrity\' | \'structure\' | \'disk\' | \'busy\' | \'invalid-index\' | \'not-installed\';',
+  },
+  {
+    name: 'SkillMarketFailure',
+    declaration: 'export interface SkillMarketFailure {\n    readonly ok: false;\n    readonly code: SkillMarketErrorCode;\n    readonly message: string;\n}',
+  },
+  {
+    name: 'SkillMarketIndexRequest',
+    declaration: 'export interface SkillMarketIndexRequest {\n    readonly url: string;\n}',
+  },
+  {
+    name: 'SkillMarketInstallRequest',
+    declaration: 'export interface SkillMarketInstallRequest {\n    readonly name: string;\n    readonly version?: string;\n}',
+  },
+  {
+    name: 'SkillMarketMutationResult',
+    declaration: 'export type SkillMarketMutationResult = SkillMarketSuccess | SkillMarketFailure;',
+  },
+  {
+    name: 'SkillMarketNameRequest',
+    declaration: 'export interface SkillMarketNameRequest {\n    readonly name: string;\n}',
+  },
+  {
+    name: 'SkillMarketPermissions',
+    declaration: 'export interface SkillMarketPermissions {\n    readonly network?: boolean | undefined;\n    readonly reads?: readonly string[] | undefined;\n    readonly writes?: readonly string[] | undefined;\n}',
+  },
+  {
+    name: 'SkillMarketSetEnabledRequest',
+    declaration: 'export interface SkillMarketSetEnabledRequest {\n    readonly name: string;\n    readonly enabled: boolean;\n}',
+  },
+  {
+    name: 'SkillMarketSnapshot',
+    declaration: 'export interface SkillMarketSnapshot {\n    readonly entries: readonly SkillMarketEntry[];\n    readonly sources: readonly SkillMarketSource[];\n    readonly installRoot: string;\n    readonly refreshedAt: number;\n}',
+  },
+  {
+    name: 'SkillMarketSource',
+    declaration: 'export interface SkillMarketSource {\n    readonly url: string;\n    readonly error?: string;\n}',
+  },
+  {
+    name: 'SkillMarketSuccess',
+    declaration: 'export interface SkillMarketSuccess {\n    readonly ok: true;\n    readonly name: string;\n    readonly version?: string;\n    readonly enabled?: boolean;\n}',
   },
   {
     name: 'SkillProvider',

@@ -112,6 +112,8 @@
             name: '@deepseek-ai/dsh-tool-todo'
             config:
               allowParallelInProgress: true
+          - id: tool-knowledge-search
+            name: '@deepseek-ai/dsh-tool-knowledge-search'
           - id: tool-web
             name: '@deepseek-ai/dsh-tool-web'
             config:

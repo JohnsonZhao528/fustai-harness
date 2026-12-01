@@ -2,20 +2,22 @@
  *
  * Loaded after design-platform.css, so an equally specific skin block wins the
  * cascade; the `[data-dsh-skin][data-ds-dark-theme]` blocks win over the base
- * dark palette. A skin owns surfaces, ink scale, accent, and corner radii — it
- * never decides light versus dark, which stays the Appearance preference. */
+ * dark palette. A skin owns surfaces, ink scale, accent, borders, hover fills,
+ * menus, scrollbars, and corner radii — it never decides light versus dark,
+ * which stays the Appearance preference. `body[data-dsh-skin='default']` has no
+ * block: it keeps the base product palette from design-platform.css. */
 
 /* ---------------------------------------------------------------- skin A —
  * Ink Paper: warm paper canvas, white cards, teal accent, soft corners. */
 
 body[data-dsh-skin='a'] {
   --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
-  --dsw-static-neutral-bluish-50: rgb(247, 245, 239);
-  --dsw-static-neutral-bluish-60: rgb(243, 240, 232);
-  --dsw-static-neutral-bluish-75: rgb(237, 233, 223);
-  --dsw-static-neutral-bluish-100: rgb(231, 226, 214);
-  --dsw-static-neutral-bluish-150: rgb(225, 220, 205);
-  --dsw-static-neutral-bluish-200: rgb(216, 210, 194);
+  --dsw-static-neutral-bluish-50: rgb(245, 242, 234);
+  --dsw-static-neutral-bluish-60: rgb(240, 236, 227);
+  --dsw-static-neutral-bluish-75: rgb(234, 229, 218);
+  --dsw-static-neutral-bluish-100: rgb(228, 222, 209);
+  --dsw-static-neutral-bluish-150: rgb(221, 215, 200);
+  --dsw-static-neutral-bluish-200: rgb(212, 205, 189);
   --dsw-static-neutral-bluish-300: rgb(196, 189, 171);
   --dsw-static-neutral-bluish-400: rgb(167, 159, 141);
   --dsw-static-neutral-bluish-500: rgb(143, 135, 117);
@@ -36,15 +38,44 @@ body[data-dsh-skin='a'] {
 }
 
 body[data-dsh-skin='a']:not([data-ds-dark-theme]) {
-  --dsw-alias-bg-base: rgb(245, 243, 237);
-  --dsw-alias-bg-layer-1: rgb(255, 255, 255);
-  --dsw-alias-bg-layer-2: rgb(255, 255, 255);
-  --dsw-alias-bg-layer-3: rgb(255, 255, 255);
-  --dsw-alias-bg-module-platform: rgb(240, 236, 227);
-  --dsw-specific-sidebar-fill: rgb(239, 236, 228);
+  --dsw-alias-bg-base: rgb(240, 236, 226);
+  --dsw-alias-bg-layer-1: rgb(253, 251, 246);
+  --dsw-alias-bg-layer-2: rgb(249, 246, 239);
+  --dsw-alias-bg-layer-3: rgb(245, 241, 233);
+  --dsw-alias-bg-module-platform: rgb(233, 228, 216);
+  --dsw-specific-sidebar-fill: rgb(233, 228, 216);
   --dsw-alias-brand-primary: rgb(14, 122, 99);
+  --dsw-alias-button-info-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-info-hover: color-mix(in srgb, var(--dsw-alias-brand-primary) 85%, var(--dsw-alias-label-primary));
   --dsw-alias-brand-text: rgb(14, 122, 99);
   --dsw-alias-link: rgb(14, 122, 99);
+  --dsw-alias-bg-skeleton: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 4%, transparent);
+  --dsw-alias-bg-mask-drop: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 70%, transparent);
+  --dsw-alias-border-l1: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 4%, transparent);
+  --dsw-alias-border-l2-darkmode-thin: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 10%, transparent);
+  --dsw-alias-border-l2: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 10%, transparent);
+  --dsw-alias-border-l3: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 12%, transparent);
+  --dsw-alias-border-l4: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 16%, transparent);
+  --dsw-alias-interactive-bg-active: color-mix(in srgb, var(--dsw-static-neutral-bluish-900) 10%, transparent);
+  --dsw-alias-interactive-bg-hover-accent: color-mix(in srgb, var(--dsw-static-neutral-bluish-900) 14%, transparent);
+  --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--dsw-static-neutral-bluish-900) 6%, transparent);
+  --dsw-alias-label-shimmer: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 30%, transparent);
+  --dsw-alias-markdown-inline-code: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-scrollbar-bg-l1: var(--dsw-static-neutral-bluish-200);
+  --dsw-alias-scrollbar-bg-l2: var(--dsw-static-neutral-bluish-200);
+  --dsw-alias-scrollbar-hover-l1: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-scrollbar-hover-l2: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-state-idle-primary: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-state-business-primary: var(--dsw-alias-brand-primary);
+  --dsw-alias-state-business-tertiary: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, var(--dsw-alias-bg-base));
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--dsw-alias-brand-primary);
+  --dsw-menu-surface-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-50) 58%, transparent);
+  --dsw-alias-menu-group-header-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-50) 94%, transparent);
+  --dsw-specific-bubble: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-base));
+  --dsw-specific-bubble-highlight: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, var(--dsw-alias-bg-base));
+  --dsw-specific-sidebar-nav-item-active-accent: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  --dsw-linear-gradient-think: linear-gradient(180deg, var(--dsw-alias-bg-base) 20.19%, transparent 100%);
+  --dsw-linear-think-select: linear-gradient(180deg, var(--dsw-static-neutral-bluish-50) 20.19%, transparent 100%);
 }
 
 body[data-dsh-skin='a'][data-ds-dark-theme] {
@@ -55,8 +86,40 @@ body[data-dsh-skin='a'][data-ds-dark-theme] {
   --dsw-alias-bg-module-platform: rgb(35, 36, 31);
   --dsw-specific-sidebar-fill: rgb(12, 13, 11);
   --dsw-alias-brand-primary: rgb(53, 196, 164);
+  --dsw-alias-button-info-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-info-hover: color-mix(in srgb, var(--dsw-alias-brand-primary) 85%, var(--dsw-alias-label-primary));
   --dsw-alias-brand-text: rgb(53, 196, 164);
   --dsw-alias-link: rgb(70, 209, 178);
+  --dsw-alias-bg-skeleton: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 8%, transparent);
+  --dsw-alias-bg-mask-drop: color-mix(in srgb, var(--dsw-static-neutral-bluish-800) 70%, transparent);
+  --dsw-alias-bg-multi-select: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-border-inverted2: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 8%, transparent);
+  --dsw-alias-border-inverted: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 6%, transparent);
+  --dsw-alias-border-l1: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 6%, transparent);
+  --dsw-alias-border-l2-darkmode-thin: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 6%, transparent);
+  --dsw-alias-border-l2: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 12%, transparent);
+  --dsw-alias-border-l3: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 16%, transparent);
+  --dsw-alias-border-l4: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 20%, transparent);
+  --dsw-alias-interactive-bg-active: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 14%, transparent);
+  --dsw-alias-interactive-bg-hover-accent: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 24%, transparent);
+  --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 8%, transparent);
+  --dsw-alias-label-shimmer: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 45%, transparent);
+  --dsw-alias-markdown-inline-code: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-scrollbar-bg-l1: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-scrollbar-bg-l2: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-scrollbar-hover-l1: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-scrollbar-hover-l2: var(--dsw-static-neutral-bluish-500);
+  --dsw-alias-state-idle-primary: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-state-business-primary: var(--dsw-alias-brand-primary);
+  --dsw-alias-state-business-tertiary: color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, var(--dsw-alias-bg-base));
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--dsw-alias-brand-primary);
+  --dsw-menu-surface-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-750) 45%, transparent);
+  --dsw-alias-menu-group-header-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-800) 94%, transparent);
+  --dsw-specific-bubble: var(--dsw-static-neutral-bluish-850);
+  --dsw-specific-bubble-highlight: var(--dsw-static-neutral-bluish-750);
+  --dsw-specific-sidebar-nav-item-active-accent: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);
+  --dsw-linear-gradient-think: linear-gradient(180deg, var(--dsw-alias-bg-base) 20.19%, transparent 100%);
+  --dsw-linear-think-select: linear-gradient(180deg, var(--dsw-static-neutral-bluish-900) 20.19%, transparent 100%);
 }
 
 /* ---------------------------------------------------------------- skin B —
@@ -64,12 +127,12 @@ body[data-dsh-skin='a'][data-ds-dark-theme] {
 
 body[data-dsh-skin='b'] {
   --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
-  --dsw-static-neutral-bluish-50: rgb(247, 247, 248);
-  --dsw-static-neutral-bluish-60: rgb(243, 243, 245);
-  --dsw-static-neutral-bluish-75: rgb(237, 237, 239);
-  --dsw-static-neutral-bluish-100: rgb(231, 231, 234);
-  --dsw-static-neutral-bluish-150: rgb(224, 224, 227);
-  --dsw-static-neutral-bluish-200: rgb(213, 213, 217);
+  --dsw-static-neutral-bluish-50: rgb(244, 246, 249);
+  --dsw-static-neutral-bluish-60: rgb(238, 241, 245);
+  --dsw-static-neutral-bluish-75: rgb(231, 235, 240);
+  --dsw-static-neutral-bluish-100: rgb(224, 229, 235);
+  --dsw-static-neutral-bluish-150: rgb(215, 221, 228);
+  --dsw-static-neutral-bluish-200: rgb(204, 211, 219);
   --dsw-static-neutral-bluish-300: rgb(193, 193, 198);
   --dsw-static-neutral-bluish-400: rgb(155, 155, 162);
   --dsw-static-neutral-bluish-500: rgb(131, 131, 138);
@@ -91,15 +154,44 @@ body[data-dsh-skin='b'] {
 }
 
 body[data-dsh-skin='b']:not([data-ds-dark-theme]) {
-  --dsw-alias-bg-base: rgb(247, 247, 245);
-  --dsw-alias-bg-layer-1: rgb(255, 255, 255);
-  --dsw-alias-bg-layer-2: rgb(255, 255, 255);
-  --dsw-alias-bg-layer-3: rgb(255, 255, 255);
-  --dsw-alias-bg-module-platform: rgb(241, 241, 240);
-  --dsw-specific-sidebar-fill: rgb(239, 239, 241);
+  --dsw-alias-bg-base: rgb(232, 236, 240);
+  --dsw-alias-bg-layer-1: rgb(250, 251, 253);
+  --dsw-alias-bg-layer-2: rgb(244, 247, 250);
+  --dsw-alias-bg-layer-3: rgb(238, 242, 246);
+  --dsw-alias-bg-module-platform: rgb(224, 229, 235);
+  --dsw-specific-sidebar-fill: rgb(219, 225, 231);
   --dsw-alias-brand-primary: rgb(95, 112, 0);
+  --dsw-alias-button-info-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-info-hover: color-mix(in srgb, var(--dsw-alias-brand-primary) 85%, var(--dsw-alias-label-primary));
   --dsw-alias-brand-text: rgb(95, 112, 0);
   --dsw-alias-link: rgb(95, 112, 0);
+  --dsw-alias-bg-skeleton: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 4%, transparent);
+  --dsw-alias-bg-mask-drop: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 70%, transparent);
+  --dsw-alias-border-l1: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 4%, transparent);
+  --dsw-alias-border-l2-darkmode-thin: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 10%, transparent);
+  --dsw-alias-border-l2: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 10%, transparent);
+  --dsw-alias-border-l3: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 12%, transparent);
+  --dsw-alias-border-l4: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 16%, transparent);
+  --dsw-alias-interactive-bg-active: color-mix(in srgb, var(--dsw-static-neutral-bluish-900) 10%, transparent);
+  --dsw-alias-interactive-bg-hover-accent: color-mix(in srgb, var(--dsw-static-neutral-bluish-900) 14%, transparent);
+  --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--dsw-static-neutral-bluish-900) 6%, transparent);
+  --dsw-alias-label-shimmer: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 30%, transparent);
+  --dsw-alias-markdown-inline-code: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-scrollbar-bg-l1: var(--dsw-static-neutral-bluish-200);
+  --dsw-alias-scrollbar-bg-l2: var(--dsw-static-neutral-bluish-200);
+  --dsw-alias-scrollbar-hover-l1: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-scrollbar-hover-l2: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-state-idle-primary: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-state-business-primary: var(--dsw-alias-brand-primary);
+  --dsw-alias-state-business-tertiary: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, var(--dsw-alias-bg-base));
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--dsw-alias-brand-primary);
+  --dsw-menu-surface-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-50) 58%, transparent);
+  --dsw-alias-menu-group-header-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-50) 94%, transparent);
+  --dsw-specific-bubble: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-base));
+  --dsw-specific-bubble-highlight: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, var(--dsw-alias-bg-base));
+  --dsw-specific-sidebar-nav-item-active-accent: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  --dsw-linear-gradient-think: linear-gradient(180deg, var(--dsw-alias-bg-base) 20.19%, transparent 100%);
+  --dsw-linear-think-select: linear-gradient(180deg, var(--dsw-static-neutral-bluish-50) 20.19%, transparent 100%);
 }
 
 body[data-dsh-skin='b'][data-ds-dark-theme] {
@@ -110,8 +202,40 @@ body[data-dsh-skin='b'][data-ds-dark-theme] {
   --dsw-alias-bg-module-platform: rgb(27, 27, 31);
   --dsw-specific-sidebar-fill: rgb(8, 8, 10);
   --dsw-alias-brand-primary: rgb(200, 247, 81);
+  --dsw-alias-button-info-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-info-hover: color-mix(in srgb, var(--dsw-alias-brand-primary) 85%, var(--dsw-alias-label-primary));
   --dsw-alias-brand-text: rgb(200, 247, 81);
   --dsw-alias-link: rgb(200, 247, 81);
+  --dsw-alias-bg-skeleton: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 8%, transparent);
+  --dsw-alias-bg-mask-drop: color-mix(in srgb, var(--dsw-static-neutral-bluish-800) 70%, transparent);
+  --dsw-alias-bg-multi-select: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-border-inverted2: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 8%, transparent);
+  --dsw-alias-border-inverted: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 6%, transparent);
+  --dsw-alias-border-l1: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 6%, transparent);
+  --dsw-alias-border-l2-darkmode-thin: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 6%, transparent);
+  --dsw-alias-border-l2: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 12%, transparent);
+  --dsw-alias-border-l3: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 16%, transparent);
+  --dsw-alias-border-l4: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 20%, transparent);
+  --dsw-alias-interactive-bg-active: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 14%, transparent);
+  --dsw-alias-interactive-bg-hover-accent: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 24%, transparent);
+  --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 8%, transparent);
+  --dsw-alias-label-shimmer: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 45%, transparent);
+  --dsw-alias-markdown-inline-code: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-scrollbar-bg-l1: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-scrollbar-bg-l2: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-scrollbar-hover-l1: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-scrollbar-hover-l2: var(--dsw-static-neutral-bluish-500);
+  --dsw-alias-state-idle-primary: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-state-business-primary: var(--dsw-alias-brand-primary);
+  --dsw-alias-state-business-tertiary: color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, var(--dsw-alias-bg-base));
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--dsw-alias-brand-primary);
+  --dsw-menu-surface-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-750) 45%, transparent);
+  --dsw-alias-menu-group-header-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-800) 94%, transparent);
+  --dsw-specific-bubble: var(--dsw-static-neutral-bluish-850);
+  --dsw-specific-bubble-highlight: var(--dsw-static-neutral-bluish-750);
+  --dsw-specific-sidebar-nav-item-active-accent: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);
+  --dsw-linear-gradient-think: linear-gradient(180deg, var(--dsw-alias-bg-base) 20.19%, transparent 100%);
+  --dsw-linear-think-select: linear-gradient(180deg, var(--dsw-static-neutral-bluish-900) 20.19%, transparent 100%);
 }
 
 /* ---------------------------------------------------------------- skin C —
@@ -119,12 +243,12 @@ body[data-dsh-skin='b'][data-ds-dark-theme] {
 
 body[data-dsh-skin='c'] {
   --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
-  --dsw-static-neutral-bluish-50: rgb(253, 248, 242);
-  --dsw-static-neutral-bluish-60: rgb(250, 243, 234);
-  --dsw-static-neutral-bluish-75: rgb(246, 238, 227);
-  --dsw-static-neutral-bluish-100: rgb(241, 231, 218);
-  --dsw-static-neutral-bluish-150: rgb(237, 225, 210);
-  --dsw-static-neutral-bluish-200: rgb(230, 215, 197);
+  --dsw-static-neutral-bluish-50: rgb(252, 246, 238);
+  --dsw-static-neutral-bluish-60: rgb(249, 241, 230);
+  --dsw-static-neutral-bluish-75: rgb(245, 236, 223);
+  --dsw-static-neutral-bluish-100: rgb(240, 229, 214);
+  --dsw-static-neutral-bluish-150: rgb(235, 222, 205);
+  --dsw-static-neutral-bluish-200: rgb(227, 211, 191);
   --dsw-static-neutral-bluish-300: rgb(214, 193, 172);
   --dsw-static-neutral-bluish-400: rgb(185, 155, 132);
   --dsw-static-neutral-bluish-500: rgb(160, 132, 109);
@@ -146,15 +270,44 @@ body[data-dsh-skin='c'] {
 }
 
 body[data-dsh-skin='c']:not([data-ds-dark-theme]) {
-  --dsw-alias-bg-base: rgb(251, 247, 242);
-  --dsw-alias-bg-layer-1: rgb(255, 255, 255);
-  --dsw-alias-bg-layer-2: rgb(255, 255, 255);
-  --dsw-alias-bg-layer-3: rgb(255, 255, 255);
-  --dsw-alias-bg-module-platform: rgb(244, 234, 223);
-  --dsw-specific-sidebar-fill: rgb(246, 239, 230);
+  --dsw-alias-bg-base: rgb(250, 243, 232);
+  --dsw-alias-bg-layer-1: rgb(255, 252, 246);
+  --dsw-alias-bg-layer-2: rgb(255, 249, 240);
+  --dsw-alias-bg-layer-3: rgb(252, 246, 236);
+  --dsw-alias-bg-module-platform: rgb(245, 235, 221);
+  --dsw-specific-sidebar-fill: rgb(246, 236, 222);
   --dsw-alias-brand-primary: rgb(192, 69, 31);
+  --dsw-alias-button-info-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-info-hover: color-mix(in srgb, var(--dsw-alias-brand-primary) 85%, var(--dsw-alias-label-primary));
   --dsw-alias-brand-text: rgb(192, 69, 31);
   --dsw-alias-link: rgb(192, 69, 31);
+  --dsw-alias-bg-skeleton: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 4%, transparent);
+  --dsw-alias-bg-mask-drop: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 70%, transparent);
+  --dsw-alias-border-l1: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 4%, transparent);
+  --dsw-alias-border-l2-darkmode-thin: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 10%, transparent);
+  --dsw-alias-border-l2: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 10%, transparent);
+  --dsw-alias-border-l3: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 12%, transparent);
+  --dsw-alias-border-l4: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 16%, transparent);
+  --dsw-alias-interactive-bg-active: color-mix(in srgb, var(--dsw-static-neutral-bluish-900) 10%, transparent);
+  --dsw-alias-interactive-bg-hover-accent: color-mix(in srgb, var(--dsw-static-neutral-bluish-900) 14%, transparent);
+  --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--dsw-static-neutral-bluish-900) 6%, transparent);
+  --dsw-alias-label-shimmer: color-mix(in srgb, var(--dsw-static-neutral-bluish-1000) 30%, transparent);
+  --dsw-alias-markdown-inline-code: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-scrollbar-bg-l1: var(--dsw-static-neutral-bluish-200);
+  --dsw-alias-scrollbar-bg-l2: var(--dsw-static-neutral-bluish-200);
+  --dsw-alias-scrollbar-hover-l1: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-scrollbar-hover-l2: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-state-idle-primary: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-state-business-primary: var(--dsw-alias-brand-primary);
+  --dsw-alias-state-business-tertiary: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, var(--dsw-alias-bg-base));
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--dsw-alias-brand-primary);
+  --dsw-menu-surface-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-50) 58%, transparent);
+  --dsw-alias-menu-group-header-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-50) 94%, transparent);
+  --dsw-specific-bubble: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, var(--dsw-alias-bg-base));
+  --dsw-specific-bubble-highlight: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, var(--dsw-alias-bg-base));
+  --dsw-specific-sidebar-nav-item-active-accent: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  --dsw-linear-gradient-think: linear-gradient(180deg, var(--dsw-alias-bg-base) 20.19%, transparent 100%);
+  --dsw-linear-think-select: linear-gradient(180deg, var(--dsw-static-neutral-bluish-50) 20.19%, transparent 100%);
 }
 
 body[data-dsh-skin='c'][data-ds-dark-theme] {
@@ -165,6 +318,65 @@ body[data-dsh-skin='c'][data-ds-dark-theme] {
   --dsw-alias-bg-module-platform: rgb(42, 35, 32);
   --dsw-specific-sidebar-fill: rgb(15, 12, 11);
   --dsw-alias-brand-primary: rgb(255, 122, 80);
+  --dsw-alias-button-info-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-info-hover: color-mix(in srgb, var(--dsw-alias-brand-primary) 85%, var(--dsw-alias-label-primary));
   --dsw-alias-brand-text: rgb(255, 122, 80);
   --dsw-alias-link: rgb(255, 138, 99);
+  --dsw-alias-bg-skeleton: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 8%, transparent);
+  --dsw-alias-bg-mask-drop: color-mix(in srgb, var(--dsw-static-neutral-bluish-800) 70%, transparent);
+  --dsw-alias-bg-multi-select: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-border-inverted2: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 8%, transparent);
+  --dsw-alias-border-inverted: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 6%, transparent);
+  --dsw-alias-border-l1: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 6%, transparent);
+  --dsw-alias-border-l2-darkmode-thin: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 6%, transparent);
+  --dsw-alias-border-l2: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 12%, transparent);
+  --dsw-alias-border-l3: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 16%, transparent);
+  --dsw-alias-border-l4: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 20%, transparent);
+  --dsw-alias-interactive-bg-active: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 14%, transparent);
+  --dsw-alias-interactive-bg-hover-accent: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 24%, transparent);
+  --dsw-alias-interactive-bg-hover: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 8%, transparent);
+  --dsw-alias-label-shimmer: color-mix(in srgb, var(--dsw-static-neutral-bluish-00) 45%, transparent);
+  --dsw-alias-markdown-inline-code: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-scrollbar-bg-l1: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-scrollbar-bg-l2: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-scrollbar-hover-l1: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-scrollbar-hover-l2: var(--dsw-static-neutral-bluish-500);
+  --dsw-alias-state-idle-primary: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-state-business-primary: var(--dsw-alias-brand-primary);
+  --dsw-alias-state-business-tertiary: color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, var(--dsw-alias-bg-base));
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--dsw-alias-brand-primary);
+  --dsw-menu-surface-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-750) 45%, transparent);
+  --dsw-alias-menu-group-header-fill: color-mix(in srgb, var(--dsw-static-neutral-bluish-800) 94%, transparent);
+  --dsw-specific-bubble: var(--dsw-static-neutral-bluish-850);
+  --dsw-specific-bubble-highlight: var(--dsw-static-neutral-bluish-750);
+  --dsw-specific-sidebar-nav-item-active-accent: color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent);
+  --dsw-linear-gradient-think: linear-gradient(180deg, var(--dsw-alias-bg-base) 20.19%, transparent 100%);
+  --dsw-linear-think-select: linear-gradient(180deg, var(--dsw-static-neutral-bluish-900) 20.19%, transparent 100%);
+}
+
+/* macOS overlays without MenuSurface's opaque backing keep their near-opaque
+ * fill, re-tinted per skin so menus follow the same palette. */
+
+html[data-platform='darwin'] body[data-dsh-skin='a']:not([data-ds-dark-theme]) {
+  --dsw-specific-menu: color-mix(in srgb, var(--dsw-static-neutral-bluish-50) 94%, transparent);
+}
+
+html[data-platform='darwin'] body[data-dsh-skin='a'][data-ds-dark-theme] {
+  --dsw-specific-menu: color-mix(in srgb, var(--dsw-static-neutral-bluish-800) 94%, transparent);
+}
+
+html[data-platform='darwin'] body[data-dsh-skin='b']:not([data-ds-dark-theme]) {
+  --dsw-specific-menu: color-mix(in srgb, var(--dsw-static-neutral-bluish-50) 94%, transparent);
+}
+
+html[data-platform='darwin'] body[data-dsh-skin='b'][data-ds-dark-theme] {
+  --dsw-specific-menu: color-mix(in srgb, var(--dsw-static-neutral-bluish-800) 94%, transparent);
+}
+
+html[data-platform='darwin'] body[data-dsh-skin='c']:not([data-ds-dark-theme]) {
+  --dsw-specific-menu: color-mix(in srgb, var(--dsw-static-neutral-bluish-50) 94%, transparent);
+}
+
+html[data-platform='darwin'] body[data-dsh-skin='c'][data-ds-dark-theme] {
+  --dsw-specific-menu: color-mix(in srgb, var(--dsw-static-neutral-bluish-800) 94%, transparent);
 }

@@ -20,11 +20,22 @@ export interface AgentPresetSectionState {
   error: string | null
   saving: boolean
   rows: readonly AgentPresetRow[]
+  /** Preset ids a removable bundle declares, which can therefore be deleted here. */
+  removable: readonly string[]
+  /** A completed change that still needs a restart (or was overridden), or null. */
+  notice: string | null
   /** The open viewer, or null. */
   view: PresetView | null
 }
-const INITIAL: AgentPresetSectionState = { status: 'idle', error: null, saving: false, rows: [], view: null }
+const INITIAL: AgentPresetSectionState = {
+  status: 'idle', error: null, saving: false, rows: [], removable: [], notice: null, view: null,
+}
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error)
+/** Module whose loader rows declare presets. */
+const PRESET_MODULE = '@deepseek-ai/dsh-agent-preset'
+/** Loader row id a preset declaration uses for preset `id`. */
+const presetRowId = (id: string): string => `preset-${id}`
+const PRESET_ROW_PREFIX = 'preset-'
 
 /** Loads the roster, writes the default, and reads one composition at a time. */
 export class AgentPresetSectionController {
@@ -45,10 +56,57 @@ export class AgentPresetSectionController {
   }
   private async readRoster(): Promise<void> {
     try {
-      const result = await this.ctx.remote.agentPresets.list()
+      const [result, removable] = await Promise.all([
+        this.ctx.remote.agentPresets.list(),
+        this.readRemovable(),
+      ])
       if (!result.ok) throw new Error(result.error.message)
-      this.set({ status: 'ready', error: null, rows: result.value.presets })
+      this.set({ status: 'ready', error: null, rows: result.value.presets, removable })
     } catch (error) { this.set({ status: 'error', error: message(error) }) }
+  }
+  /** Presets declared by a bundle this profile can remove; a host without the
+   * plugin manager offers none rather than failing the whole roster.
+   * @returns Preset ids whose cards can offer deletion.
+   */
+  private async readRemovable(): Promise<readonly string[]> {
+    const result = await this.ctx.remote.pluginManager.listBundles()
+    if (!result.ok) return []
+    return result.value.filter(bundle => bundle.removable)
+      .flatMap(bundle => bundle.rows
+        .filter(row => row.moduleName === PRESET_MODULE && row.rowId.startsWith(PRESET_ROW_PREFIX))
+        .map(row => row.rowId.slice(PRESET_ROW_PREFIX.length)))
+  }
+
+  /** Delete a custom preset by removing the bundle that declares it.
+   * @param id Preset to delete.
+   * @param sync Blank-session synchronization for the fallback default.
+   * @returns Once the removal, any default fallback, and the roster refresh settle.
+   */
+  async remove(id: string, sync?: (id: string) => Promise<string | undefined>): Promise<void> {
+    await this.save(async () => {
+      const t = this.ctx.locale.bind('settings.agentPreset')
+      const bundles = await this.ctx.remote.pluginManager.listBundles()
+      if (!bundles.ok) return bundles.error.message
+      const source = bundles.value.find(bundle => bundle.removable
+        && bundle.rows.some(row => row.moduleName === PRESET_MODULE && row.rowId === presetRowId(id)))
+      if (source === undefined) return t('removeUnavailable')
+      const rows = this.store.getSnapshot().rows
+      const wasDefault = rows.find(row => row.id === id)?.isDefault === true
+      const healthy = rows.filter(row => row.id !== id && row.broken === undefined)
+      const fallback = healthy.find(row => row.id === 'standard') ?? healthy.at(0)
+      const result = await this.ctx.remote.pluginManager.removeBundle(source.name)
+      if (!result.ok) return result.error.message
+      const outcome = result.value
+      if (outcome.application === 'failed') return outcome.error?.diagnostic ?? t('removeFailed')
+      // Nothing changed, or a higher-precedence declaration still provides the preset.
+      if (outcome.application === 'cancelled' || outcome.application === 'overridden') {
+        if (outcome.application === 'overridden') this.set({ notice: t('removeOverridden') })
+        return undefined
+      }
+      if (outcome.application === 'restart-required') this.set({ notice: t('removeRestartRequired') })
+      // A new task must not point at a preset this profile no longer provides.
+      return wasDefault && fallback !== undefined ? writeDefaultPreset(this.ctx, fallback.id) : undefined
+    }, sync)
   }
 
   /** Open one preset's declared composition in the viewer.
@@ -102,7 +160,7 @@ export class AgentPresetSectionController {
     if (this.store.getSnapshot().saving) return
     const completion = Promise.withResolvers<void>()
     this.pendingSave = completion.promise
-    this.set({ saving: true, error: null })
+    this.set({ saving: true, error: null, notice: null })
     try {
       const error = await write()
       await this.load()

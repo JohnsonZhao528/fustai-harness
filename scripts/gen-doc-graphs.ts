@@ -198,6 +198,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Connection-owned providers serve shared resource tools in the calling agent scope.',
   },
   {
+    key: 'mcpMarket',
+    pkg: 'mcp-market',
+    title: 'MCP market catalog and installs',
+    mode: 'core',
+    consumers: ['client-ui-mcp-market'],
+    note: 'Reads configured index documents, persists install records, and mounts enabled servers through mcp-client at runtime, so adding or removing a server never rewrites cordis.yml.',
+  },
+  {
     key: 'browserUse',
     pkg: 'browser-use',
     title: 'Browser-use provider registration',
@@ -479,6 +487,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'The seam captures, redacts, and hands session records to one backend; nothing else consumes the service — its output leaves the process.',
   },
   {
+    key: 'embedding',
+    pkg: 'embedding',
+    title: 'Text embedding provider seam',
+    mode: 'seam',
+    implementations: ['embedding-onnx'],
+    consumers: ['knowledge-base'],
+    note: 'Declares model identity, the batch request/result contract, and readiness states; performs no inference, downloads, or model loading. Providers supply the service and consumers depend only on this package.',
+  },
+  {
     key: 'storage',
     pkg: 'storage',
     title: 'Non-session storage hub',
@@ -494,6 +511,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'core',
     consumers: ['workspace'],
     note: 'Waits for every configured backend, then publishes the domain form as one lifecycle-bound service for typed durable state.',
+  },
+  {
+    key: 'knowledgeBase',
+    pkg: 'knowledge-base',
+    title: 'Durable knowledge base',
+    mode: 'core',
+    consumers: ['tool-knowledge-search', 'client-ui-knowledge-base'],
+    note: 'Owns durable non-session entries with categories and per-project scopes, optional semantic recall through ctx.embedding, and the Host unary Remote contract.',
   },
   {
     key: 'messageFeedback',
@@ -619,6 +644,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     implementations: ['sandbox-windows-acl', 'skill-badge', 'skill-filesystem', 'skill-office'],
     consumers: ['tool-skill'],
     note: 'Merges provider skill catalogs; tool-skill renders the session-prefix catalog and loads complete skill bodies.',
+  },
+  {
+    key: 'skillMarket',
+    pkg: 'skill-market',
+    title: 'Skill market catalog and installs',
+    mode: 'core',
+    consumers: ['client-ui-skill-market'],
+    note: 'Reads configured index documents, verifies and installs skill packages, and keeps the install records the Skills page renders.',
   },
   {
     key: 'agents',
@@ -1090,7 +1123,7 @@ type CallSiteIndex = Map<ts.SignatureDeclaration | ts.JSDocSignature, ts.CallExp
  * must appear here — the prefilter drops non-members before any branch runs,
  * so a branch for an unlisted name is silently dead.
  */
-const EVENT_API_METHODS = new Set(['on', 'once', 'emit', 'parallel', 'serial', 'waterfall', 'dispatch'])
+const EVENT_API_METHODS = new Set(['on', 'once', 'emit', 'parallel', 'serial', 'waterfall', 'bail', 'dispatch'])
 
 /**
  * Collect event dispatch/listener relations from real cross-file receiver types.
@@ -1248,7 +1281,7 @@ export class EventRelationCollector {
             const eventNames = this.eventNamesFromCall(node, receiverKind)
             if (method === 'on' || method === 'once') {
               for (const event of eventNames) this.ensure(event).listeners.add(source.pkg)
-            } else if (method === 'emit' || method === 'parallel' || method === 'serial' || method === 'waterfall') {
+            } else if (method === 'emit' || method === 'parallel' || method === 'serial' || method === 'waterfall' || method === 'bail') {
               for (const event of eventNames) this.addDispatcher(event, source.pkg, method)
             }
           }
@@ -1485,6 +1518,16 @@ function listenerPackages(listeners: Set<string>, pkgsByShort: Map<string, Pkg>)
   return [...listeners].sort().map(pkg => pkgLink(pkgsByShort.get(pkg), pkg)).join(', ')
 }
 
+/**
+ * Declared events whose only dispatchers live outside this repository, mapped
+ * to the contract that emits them. Profile plugins emit `sdk-extensions/notify`
+ * through the SDK transport, so no scanned package source holds its emit site;
+ * the row still appears for the declaration's sake.
+ */
+const EVENT_DISPATCH_EXEMPTIONS: Readonly<Record<string, string>> = {
+  'sdk-extensions/notify': 'profile plugins forward client notifications through this event; packages/sdk/server only listens',
+}
+
 function renderEventRelations(pkgs: Pkg[], events: readonly EventEntry[]): string {
   const relations = collectEventRelations()
   const pkgsByShort = new Map(pkgs.map(pkg => [pkg.short, pkg]))
@@ -1506,8 +1549,10 @@ function renderEventRelations(pkgs: Pkg[], events: readonly EventEntry[]): strin
   // aggregate program only (host+client cannot share one program — the cordis
   // Context merges collide), so client dispatch sites are structurally
   // invisible here; their rows stay in the table for the declarations' sake.
+  // EVENT_DISPATCH_EXEMPTIONS covers the same situation for out-of-tree emitters.
   const undispatched = [...events]
     .filter(event => !event.source.startsWith('packages/client/'))
+    .filter(event => !Object.hasOwn(EVENT_DISPATCH_EXEMPTIONS, event.name))
     .filter(event => (relations.get(event.name)?.dispatchers.size ?? 0) === 0)
     .map(event => event.name)
     .sort()
@@ -1519,6 +1564,11 @@ function renderEventRelations(pkgs: Pkg[], events: readonly EventEntry[]): strin
     )
   }
   const declared = new Set(events.map(event => event.name))
+  for (const name of Object.keys(EVENT_DISPATCH_EXEMPTIONS)) {
+    if (!declared.has(name)) {
+      throw new Error(`EVENT_DISPATCH_EXEMPTIONS names "${name}" but no Events merge declares it; remove the stale exemption`)
+    }
+  }
   const extra = [...relations.keys()].filter(event => !declared.has(event)).sort()
   if (extra.length > 0) {
     const extraRows = ['| Event string | Dispatchers | Listeners |', '| --- | --- | --- |']

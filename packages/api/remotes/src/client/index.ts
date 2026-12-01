@@ -9,6 +9,9 @@ import commandsRemote from '@deepseek-ai/dsh-commands/remote'
 import accountRemote from '@deepseek-ai/dsh-api-account-controller/remote'
 import settingsControllerRemote from '@deepseek-ai/dsh-api-settings-controller/remote'
 import officeToPdfRemote from '@deepseek-ai/dsh-office-to-pdf/remote'
+import skillMarketRemote from '@deepseek-ai/dsh-skill-market/remote'
+import mcpMarketRemote from '@deepseek-ai/dsh-mcp-market/remote'
+import knowledgeBaseRemote from '@deepseek-ai/dsh-knowledge-base/remote'
 import goalsRemote from '@deepseek-ai/dsh-goal/remote'
 import scheduleRemote from '@deepseek-ai/dsh-schedule/remote'
 import llmRemote from '@deepseek-ai/dsh-llm/remote'
@@ -54,6 +57,12 @@ export type {} from '@deepseek-ai/dsh-api-account-controller/remote'
 export type {} from '@deepseek-ai/dsh-goal/remote'
 export type {} from '@deepseek-ai/dsh-schedule/remote'
 export type {} from '@deepseek-ai/dsh-office-to-pdf/remote'
+export type {} from '@deepseek-ai/dsh-skill-market/remote'
+export type * from '@deepseek-ai/dsh-skill-market/types'
+export type {} from '@deepseek-ai/dsh-mcp-market/remote'
+export type * from '@deepseek-ai/dsh-mcp-market/types'
+export type {} from '@deepseek-ai/dsh-knowledge-base/remote'
+export type * from '@deepseek-ai/dsh-knowledge-base/types'
 export type {} from '@deepseek-ai/dsh-llm/remote'
 export type {} from '@deepseek-ai/dsh-host-plugin-inventory/remote'
 export type {} from '@deepseek-ai/dsh-message-feedback/remote'
@@ -192,7 +201,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       messageFeedbackRemote, sessionFeedbackRemote,
       fileUploadsRemote, sessionReferencesRemote,
       permissionPresetsRemote, subagentsRemote, sessionRemote, jobRemote, workspaceRemote, workspaceFilesRemote, terminalRemote,
-      officeToPdfRemote, userQuestionsRemote,
+      officeToPdfRemote, skillMarketRemote, mcpMarketRemote, knowledgeBaseRemote, userQuestionsRemote,
     ]) {
       disposers.push(await ctx.remote.$mount(contribution))
     }

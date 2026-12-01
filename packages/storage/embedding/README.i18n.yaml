@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/storage/embedding/README.md
+/:
+  en: 3ed8d72f27ad8b3b
+  zh: 453f5fecac8ab2bf
+/deepseek-ai-dsh-embedding:
+  en: bbf69a62e28da7a3
+  zh: a0a5aef62b74fa3a
+/deepseek-ai-dsh-embedding/summary:
+  en: 1fe6f0ab2abf9916
+  zh: cc3ee53724d02d2e
+/deepseek-ai-dsh-embedding/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-embedding/use-this-package:
+  en: 29594f72ef042c89
+  zh: 487b10ff96814b4a
+/deepseek-ai-dsh-embedding/understand-the-implementation:
+  en: 11ce75768a875743
+  zh: 275ff42ef3d003a4
+/deepseek-ai-dsh-embedding/further-exploration:
+  en: caa9e1a5d20f7e7e
+  zh: 30394a0071f94aff
+/deepseek-ai-dsh-embedding/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-embedding/model-experience/embedding-vectors:
+  en: 34c6eee12abd64a6
+  zh: 4ac1cb42540e507b
+/deepseek-ai-dsh-embedding/model-experience/embedding-vectors/what-the-model-sees:
+  en: 30a168498fa826a3
+  zh: 2c2ec2148d0a6e6a
+/deepseek-ai-dsh-embedding/model-experience/embedding-vectors/token-effect:
+  en: 95ce48777b280c7e
+  zh: 0e4e99f59140f8e6
+/deepseek-ai-dsh-embedding/model-experience/embedding-vectors/kv-cache-effect:
+  en: c27bdf6ae249821f
+  zh: 56f18a4969af5bac
+/deepseek-ai-dsh-embedding/known-limitations-and-deferred-work:
+  en: 114e9396bbf4d221
+  zh: 58b29029bbb41f8d
+/deepseek-ai-dsh-embedding/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 0a2da41a0f1b22e8

@@ -30,7 +30,7 @@ describe('createAppearanceRowStore', () => {
 describe('createSkinRowStore', () => {
   it('init shape: default skin with revision at -1', () => {
     const store = createSkinRowStore().create()
-    expect(store.getSnapshot()).toEqual({ skin: 'a', revision: -1 })
+    expect(store.getSnapshot()).toEqual({ skin: 'default', revision: -1 })
   })
 
   it('sync mirrors the skin; the revision guard drops stale and duplicate writes', () => {

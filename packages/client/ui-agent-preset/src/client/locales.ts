@@ -13,6 +13,15 @@ export type AgentPresetSettingsKey =
   | 'sectionIntro'
   | 'setDefault'
   | 'view'
+  | 'remove'
+  | 'removeConfirmTitle'
+  | 'removeConfirmDescription'
+  | 'removeConfirm'
+  | 'cancel'
+  | 'removeUnavailable'
+  | 'removeFailed'
+  | 'removeOverridden'
+  | 'removeRestartRequired'
   | 'presetStandardName'
   | 'presetStandardDescription'
   | 'presetPtcName'
@@ -21,6 +30,10 @@ export type AgentPresetSettingsKey =
   | 'presetMinimalDescription'
   | 'presetCordisName'
   | 'presetCordisDescription'
+  | 'presetCodingName'
+  | 'presetCodingDescription'
+  | 'presetComputerName'
+  | 'presetComputerDescription'
   | 'inUse'
   | 'noDescription'
   | 'brokenBadge'
@@ -47,6 +60,17 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   setDefault: 'Set as new task default',
   view: 'View configuration',
 
+  remove: 'Delete mode',
+  removeConfirmTitle: 'Delete “{name}”?',
+  removeConfirmDescription:
+    'This mode comes from an installed bundle. Deleting it removes the mode and anything else that bundle provides.',
+  removeConfirm: 'Delete',
+  cancel: 'Cancel',
+  removeUnavailable: 'This mode cannot be deleted.',
+  removeFailed: 'Could not delete the mode.',
+  removeOverridden: 'Another configuration still provides this mode, so it was kept.',
+  removeRestartRequired: 'Mode deleted. Restart FustAI to finish.',
+
   presetStandardName: 'Standard mode',
   presetStandardDescription:
     'Work with code, files, and information. Suitable for most tasks, with search, editing, terminal commands, and other tools available as needed.',
@@ -59,6 +83,12 @@ export const en: Record<AgentPresetSettingsKey, string> = {
   presetCordisName: 'Creator mode',
   presetCordisDescription:
     'Customize FustAI through conversation. Let the agent write plugins that add features or UI, or combine tools and prompts to create your own mode.',
+  presetCodingName: 'Coding mode',
+  presetCodingDescription:
+    'Focused software development: investigate before changing, keep diffs minimal, implement completely, and verify by running. Includes file, search, shell, subagent, planning, and delivery tools.',
+  presetComputerName: 'Computer control',
+  presetComputerDescription:
+    'Opens local apps and web pages, observes the screen through screenshots and UI Automation, then acts with mouse and keyboard (for example, sending a WeChat message). Windows only.',
 
   inUse: 'New task default',
 
@@ -92,6 +122,16 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   setDefault: '设为新任务默认',
   view: '查看配置',
 
+  remove: '删除模式',
+  removeConfirmTitle: '删除「{name}」？',
+  removeConfirmDescription: '该模式来自已安装的扩展包。删除后会同时移除这个模式，以及该扩展包提供的其他内容。',
+  removeConfirm: '删除',
+  cancel: '取消',
+  removeUnavailable: '该模式无法删除。',
+  removeFailed: '删除模式失败。',
+  removeOverridden: '其他配置仍提供该模式，因此未删除。',
+  removeRestartRequired: '模式已删除，重启 FustAI 后生效。',
+
   presetStandardName: '标准模式',
   presetStandardDescription: '处理代码、文件和资料，适合大多数任务。Agent 会按需使用检索、编辑和终端等工具。',
   presetPtcName: 'PTC 模式',
@@ -100,6 +140,10 @@ export const zh: Record<AgentPresetSettingsKey, string> = {
   presetMinimalDescription: 'Agent 使用终端和图片读取工具，并支持上下文压缩，适合测试和对比其基础表现。',
   presetCordisName: '创造模式',
   presetCordisDescription: '用对话定制 FustAI：让 Agent 编写插件，添加新功能或界面；也能组合工具和提示词，创建自己的模式。',
+  presetCodingName: '编程模式',
+  presetCodingDescription: '专注代码开发：先调研后修改、最小 diff、完整实现并运行验证，配齐文件、搜索、终端、子代理与规划工具。',
+  presetComputerName: '电脑操作模式',
+  presetComputerDescription: '打开本机应用或网页，用截图与 UI Automation 观察屏幕，再点击、输入、按键完成任务（例如打开微信给联系人发一条消息）。仅支持 Windows。',
 
   inUse: '新任务默认',
 

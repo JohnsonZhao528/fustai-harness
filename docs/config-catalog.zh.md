@@ -389,7 +389,7 @@ export interface Config {
 
 - `inject`: `subprocess`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/shell/bash-local/src/index.ts:41`](../packages/shell/bash-local/src/index.ts)
+- `source`: [`packages/shell/bash-local/src/index.ts:45`](../packages/shell/bash-local/src/index.ts)
 
 ```ts config-catalog
 /** Validated plugin configuration with live command budgets. */
@@ -592,7 +592,7 @@ export interface ContactConfig {
   bonusAckRetryMaxDelayMs: number
 }
 
-/** Persisted steps; a native top-up page leaves the durable step at credit. */
+/** Persisted steps; `credit` remains readable from earlier builds that still hold it. */
 export type OnboardingStep = 'welcome' | 'credit' | 'purpose' | 'process' | 'done'
 
 /** Work scenarios offered by the desktop introduction. */
@@ -666,6 +666,8 @@ export interface Config {
 export interface Config {
   /** Browser palette preference. */
   preference: Volatile<ThemePreference>
+  /** Browser skin; re-hues the palette without changing the light/dark side. */
+  skin: Volatile<ThemeSkin>
   /** Browser font size in pixels. */
   fontSize: Volatile<number>
   /** Code-block font size in pixels. */
@@ -682,6 +684,9 @@ export interface Config {
 
 /** Theme preference persisted by the product Appearance row. */
 export type ThemePreference = typeof THEME_PREFERENCES[number]
+
+/** Skin persisted by the product Skin row. */
+export type ThemeSkin = typeof THEME_SKINS[number]
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-theme -->
 
@@ -802,7 +807,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-deepseek-account-platform`
 
 - `inject`: `credentials` · `authorization`
-- `source`: [`packages/credentials/deepseek-account-platform/src/index.ts:23`](../packages/credentials/deepseek-account-platform/src/index.ts)
+- `source`: [`packages/credentials/deepseek-account-platform/src/index.ts:67`](../packages/credentials/deepseek-account-platform/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-specific platform and request deadlines. */
@@ -815,6 +820,14 @@ export interface Config {
   embeddedPageDist?: string
   /** Exact HTTP(S) origin allowed to receive account tokens for inference and files. */
   inferenceOrigin?: string
+  /** Credential reference the Platform-issued inference key is stored under. */
+  modelKeyRef?: string
+  /** Endpoint stored with the shared key; empty reuses inferenceOrigin. */
+  sharedBaseUrl?: string
+  /** Mirror the account endpoint into a local provider route so every signed-in device lists the same models. */
+  modelRoute?: ModelRouteTarget | null
+  /** Mirror this device's provider routes through the account center; null leaves local routes alone. */
+  channelSync?: ModelChannelSyncTarget | null
   /** Allow HTTP only on loopback for the development Mock. */
   allowLoopbackHttp?: boolean
   /** Map authorization and completion pages to platformOrigin for private development proxies. */
@@ -834,8 +847,62 @@ export interface Config {
   /** Upper bound for the entire local attempt, even if the server advertises a longer TTL. */
   attemptTimeoutMs?: number
 }
+
+/** Local provider route mirrored from the account's inference endpoint. */
+export interface ModelRouteTarget {
+  /** Route key to create when no existing route already serves the endpoint. */
+  provider?: string
+  /** Display name for a route this module creates; empty uses the endpoint host. */
+  displayName?: string
+  /** Wire protocol the endpoint speaks. */
+  api?: string
+  /** Credential reference the route resolves its key from; empty reuses modelKeyRef. */
+  apiKeyEnv?: string
+  /** Settings entry whose provider routes are written; the `llm-pi-ai` entry id. */
+  settingsNs?: string
+  /** Settings entry holding the default model selection. */
+  defaultModelNs?: string
+}
+
+/** Account-wide model channel mirroring. */
+export interface ModelChannelSyncTarget {
+  /** Settings entry whose provider routes are read and written; the `llm-pi-ai` entry id. */
+  settingsNs?: string
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-deepseek-account-platform -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-embedding-onnx -->
+<a id="deepseek-aidsh-embedding-onnx"></a>
+
+## `@deepseek-ai/dsh-embedding-onnx`
+
+- `source`: [`packages/storage/embedding-onnx/src/config.ts:6`](../packages/storage/embedding-onnx/src/config.ts)
+
+```ts config-catalog
+/** Local runtime, download, and inference settings. */
+export interface Config {
+  /** Absolute directory under which verified model files are cached. */
+  dataRoot: string
+  /** Hugging Face-compatible origins compared before downloading each missing asset; the first listed is preferred. */
+  modelOrigins: string[]
+  /** Explicit Hugging Face-compatible origin; bypasses mirror comparison and public fallback. */
+  modelOrigin?: string | undefined
+  /** Deadline for concurrent HEAD probes that choose a download source. */
+  modelProbeTimeoutMs: number
+  /** Serve the release-pinned quantized weights; `false` requests full-precision weights, which this release does not pin. */
+  quantized: boolean
+  /** Deadline for one embedding call after the model is loaded. */
+  requestTimeoutMs: number
+  /** Deadline for preparing (downloading and verifying) model files during background warm-up. */
+  prepareTimeoutMs: number
+  /** Maximum number of texts accepted in one embedding request. */
+  maxBatchSize: number
+  /** Maximum UTF-16 length of one input text. */
+  maxInputChars: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-embedding-onnx -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-agent-team -->
 <a id="deepseek-aidsh-experimental-agent-team"></a>
@@ -1726,6 +1793,88 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-jobs-local -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-knowledge-base -->
+<a id="deepseek-aidsh-knowledge-base"></a>
+
+## `@deepseek-ai/dsh-knowledge-base`
+
+- `inject`: `storageDomain` · `llm` · `workspaceRegistry`
+- `source`: [`packages/storage/knowledge-base/src/index.ts:169`](../packages/storage/knowledge-base/src/index.ts)
+
+```ts config-catalog
+/** Plugin config for the knowledge base service; fields with schema defaults are optional. */
+export interface Config {
+  /** Organize-model provider; required together with `model`, and absence disables model organization and capture. */
+  readonly provider?: string
+  /** Organize-model id; required together with `provider`, and absence disables model organization and capture. */
+  readonly model?: string
+  /** Maximum UTF-8 bytes in one organize or capture model input. @default 24000 */
+  readonly maxInputBytes?: number
+  /** Output-token cap for one organize or capture model call. @default 1024 */
+  readonly maxOutputTokens?: number
+  /** End-to-end deadline in milliseconds for one organize or capture model call. @default 60000 */
+  readonly timeoutMs?: number
+  /** Most legacy entries one organize pass may reclassify. @default 50 */
+  readonly maxReclassifyPerPass?: number
+  /**
+   * Inject the best knowledge base matches for the current input before a turn
+   * begins. Off by default: the injection spends context on every turn, and a
+   * wrong match is worse than none. @default false
+   */
+  readonly autoRecall?: boolean
+  /** Most entries one automatic recall injects. @default 3 */
+  readonly recallLimit?: number
+  /** Most entries one automatic recall considers before trimming to `recallLimit`. @default 12 */
+  readonly recallCandidates?: number
+  /** Minimum characters of user text before a conversation is worth a capture call. @default 200 */
+  readonly captureMinChars?: number
+  /** Most items one capture pass extracts from one conversation. @default 3 */
+  readonly maxItemsPerSession?: number
+  /** Capture model calls allowed per rolling hour; over-limit work waits in a queue. @default 12 */
+  readonly maxCallsPerHour?: number
+  /** Capture model calls allowed per day; over-limit work waits in a queue. @default 60 */
+  readonly maxCallsPerDay?: number
+  /** Capture attempts per conversation before it is left alone until its content changes. @default 3 */
+  readonly maxAttempts?: number
+  /** Capture conversations that came from a subagent. @default false */
+  readonly captureSubagents?: boolean
+  /** Milliseconds of quiet after a turn ends before its conversation is captured. @default 20000 */
+  readonly captureDebounceMs?: number
+  /** Most alternative names one captured item may carry. @default 4 */
+  readonly maxAliases?: number
+  /**
+   * Most weakly matched hits one search may send to the organize model for
+   * reordering. Zero disables model reranking. @default 8
+   */
+  readonly rerankCandidates?: number
+  /**
+   * Multiplier on weighted keyword evidence in the hybrid search score. It is
+   * never below the vector weight's contribution for a literal match, so a wrong
+   * vector cannot demote an exact hit. @default 1
+   */
+  readonly keywordWeight?: number
+  /**
+   * Multiplier on query-to-entry cosine. Zero ranks on keywords alone, which is
+   * what a device without a local model falls back to anyway. @default 1
+   */
+  readonly vectorWeight?: number
+  /**
+   * Cosine a paraphrase must reach to be kept without literal evidence. Below a
+   * small model's noise floor it adds wrong entries; above it, recall drops.
+   * @default 0.7
+   */
+  readonly semanticThreshold?: number
+  /**
+   * Token Jaccard above which two entries in one scope are treated as competing
+   * statements of one subject, so at most the most authoritative is injected.
+   * `1` disables the token test and leaves only an equal title or a shared tag to
+   * group entries. @default 0.6
+   */
+  readonly conflictSimilarity?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-knowledge-base -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-llm-deepseek-account -->
 <a id="deepseek-aidsh-llm-deepseek-account"></a>
 
@@ -2263,6 +2412,29 @@ export interface ReconnectConfig {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-client -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-mcp-market -->
+<a id="deepseek-aidsh-mcp-market"></a>
+
+## `@deepseek-ai/dsh-mcp-market`
+
+- `inject`: `storageDomain`
+- `source`: [`packages/mcp/mcp-market/src/index.ts:51`](../packages/mcp/mcp-market/src/index.ts)
+
+```ts config-catalog
+/** Configuration for the MCP market. */
+export interface Config {
+  /** Index URLs read on startup; page-added URLs are stored separately. */
+  indexes: string[]
+  /** Seconds a successfully fetched index stays cached. */
+  indexCacheSeconds: number
+  /** Timeout for index requests, in milliseconds. */
+  fetchTimeoutMs: number
+  /** Maximum bytes for one index document. */
+  maxIndexBytes: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-market -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-message-feedback -->
 <a id="deepseek-aidsh-message-feedback"></a>
 
@@ -2461,7 +2633,7 @@ export interface Config {
 
 - `inject`: `pluginManager`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/boot/plugin-market/src/index.ts:32`](../packages/boot/plugin-market/src/index.ts)
+- `source`: [`packages/boot/plugin-market/src/index.ts:52`](../packages/boot/plugin-market/src/index.ts)
 
 ```ts config-catalog
 /** Index sources and fetch limits. */
@@ -2814,7 +2986,7 @@ export type SessionLogCompressionLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
 ## `@deepseek-ai/dsh-session-persistence-jsonl`
 
-- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:94`](../packages/session/session-persistence-jsonl/src/index.ts)
+- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:95`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config for the JSONL backend's root, physical encoding, and listing concurrency. */
@@ -3116,6 +3288,33 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-skill-filesystem -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-skill-market -->
+<a id="deepseek-aidsh-skill-market"></a>
+
+## `@deepseek-ai/dsh-skill-market`
+
+- `inject`: `storageDomain`
+- `source`: [`packages/skill/skill-market/src/index.ts:70`](../packages/skill/skill-market/src/index.ts)
+
+```ts config-catalog
+/** Configuration for the skill market. */
+export interface Config {
+  /** Index URLs read on startup; page-added URLs are stored separately. */
+  indexes: string[]
+  /** Seconds a successfully fetched index stays cached. */
+  indexCacheSeconds: number
+  /** Timeout for index and package requests, in milliseconds. */
+  fetchTimeoutMs: number
+  /** Maximum bytes for one index document. */
+  maxIndexBytes: number
+  /** Maximum bytes for one skill package. */
+  maxPackageBytes: number
+  /** Skills root; empty selects `<dshHome>/skills`. */
+  installRoot: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-skill-market -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-skill-office -->
 <a id="deepseek-aidsh-skill-office"></a>
@@ -3548,7 +3747,7 @@ export interface Config {
 ```ts config-catalog
 /** Plugin config: the deployment-authored fragment of the system prompt (see {@link Config.personaPrefix} for its contract). */
 export interface Config {
-  /** Include the fixed DeepSeek Harness identity before the deployment persona (default true). */
+  /** Include the fixed FustAI Harness identity before the deployment persona (default true). */
   includeHarnessIdentity?: boolean
   /** Include optional runtime-context snapshots in model history (default true); required context remains. */
   includeRuntimeContext?: boolean
@@ -3874,6 +4073,32 @@ export interface Config {
 export type CompletionDelivery = 'quiet' | 'wakeup'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-jobs -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-knowledge-search -->
+<a id="deepseek-aidsh-tool-knowledge-search"></a>
+
+## `@deepseek-ai/dsh-tool-knowledge-search`
+
+- `inject`: `tools` · `knowledgeBase` · `workingDirectory` · `workspaceRegistry`
+- `source`: [`packages/storage/tool-knowledge-search/src/index.ts:23`](../packages/storage/tool-knowledge-search/src/index.ts)
+
+```ts config-catalog
+/** Model-facing knowledge_search tool configuration; fields with schema defaults are optional. */
+export interface Config {
+  /** Entries one search returns. @default 8 */
+  readonly maxResults?: number
+  /**
+   * Score bonus for an entry whose category the caller named. Zero (the
+   * default) makes `categories` a filter; above zero it ranks those categories
+   * instead, so a wrong category guess demotes the right entry rather than
+   * dropping it. @default 0
+   */
+  readonly categoryWeight?: number
+  /** End-to-end deadline in milliseconds for one search call. @default 10000 */
+  readonly timeoutMs?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-knowledge-search -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-lsp -->
 <a id="deepseek-aidsh-tool-lsp"></a>
@@ -4222,7 +4447,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tools`
 
 - `inject`: `systemPrompt`
-- `source`: [`packages/core/tools/src/index.ts:675`](../packages/core/tools/src/index.ts)
+- `source`: [`packages/core/tools/src/index.ts:676`](../packages/core/tools/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: how the registered tools are presented to the model. */
@@ -4588,7 +4813,9 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-goal` | — | [`packages/client/ui-goal/src/index.ts`](../packages/client/ui-goal/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-input-trigger` | — | [`packages/client/ui-input-trigger/src/index.ts`](../packages/client/ui-input-trigger/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-jobs` | — | [`packages/client/ui-jobs/src/index.ts`](../packages/client/ui-jobs/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-knowledge-base` | — | [`packages/client/ui-knowledge-base/src/index.ts`](../packages/client/ui-knowledge-base/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-layout` | — | [`packages/client/ui-layout/src/index.ts`](../packages/client/ui-layout/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-mcp-market` | — | [`packages/client/ui-mcp-market/src/index.ts`](../packages/client/ui-mcp-market/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-message-feedback` | — | [`packages/client/ui-message-feedback/src/index.ts`](../packages/client/ui-message-feedback/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-model-selection` | — | [`packages/client/ui-model-selection/src/index.ts`](../packages/client/ui-model-selection/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-open-in-app` | — | [`packages/client/ui-open-in-app/src/index.ts`](../packages/client/ui-open-in-app/src/index.ts) |
@@ -4616,6 +4843,7 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-sidebar-right` | — | [`packages/client/ui-sidebar-right/src/index.ts`](../packages/client/ui-sidebar-right/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-sidebar-terminal` | — | [`packages/client/ui-sidebar-terminal/src/index.ts`](../packages/client/ui-sidebar-terminal/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-skill` | — | [`packages/client/ui-skill/src/index.ts`](../packages/client/ui-skill/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-skill-market` | — | [`packages/client/ui-skill-market/src/index.ts`](../packages/client/ui-skill-market/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-subagent` | — | [`packages/client/ui-subagent/src/index.ts`](../packages/client/ui-subagent/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-tool` | — | [`packages/client/ui-tool/src/index.ts`](../packages/client/ui-tool/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-trajectory` | — | [`packages/client/ui-trajectory/src/index.ts`](../packages/client/ui-trajectory/src/index.ts) |
@@ -4628,6 +4856,7 @@ export interface Config {
 | `@deepseek-ai/dsh-commands` | — | [`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts) |
 | `@deepseek-ai/dsh-compaction-image-offload` | `agents` · `sessions` | [`packages/compaction/compaction-image-offload/src/index.ts`](../packages/compaction/compaction-image-offload/src/index.ts) |
 | `@deepseek-ai/dsh-computer-use` | — | [`packages/computer-use/computer-use/src/index.ts`](../packages/computer-use/computer-use/src/index.ts) |
+| `@deepseek-ai/dsh-computer-use-windows` | `tools` | [`packages/computer-use/computer-use-windows/src/index.ts`](../packages/computer-use/computer-use-windows/src/index.ts) |
 | `@deepseek-ai/dsh-config-editor` | `loader` · `profileContext` | [`packages/boot/config-editor/src/index.ts`](../packages/boot/config-editor/src/index.ts) |
 | `@deepseek-ai/dsh-cordis-client-runner` | — | [`packages/extensions/cordis-client-runner/src/index.ts`](../packages/extensions/cordis-client-runner/src/index.ts) |
 | `@deepseek-ai/dsh-deepseek-llm-api-extensions` | — | [`packages/llm/deepseek-llm-api-extensions/src/index.ts`](../packages/llm/deepseek-llm-api-extensions/src/index.ts) |
@@ -4719,6 +4948,7 @@ export interface Config {
 | `@deepseek-ai/dsh-cmdline` | — | [`packages/boot/cmdline/src/index.ts`](../packages/boot/cmdline/src/index.ts) |
 | `@deepseek-ai/dsh-cua` | — | [`packages/experimental/cua/src/index.ts`](../packages/experimental/cua/src/index.ts) |
 | `@deepseek-ai/dsh-deque` | — | [`packages/util/deque/src/index.ts`](../packages/util/deque/src/index.ts) |
+| `@deepseek-ai/dsh-embedding` | — | [`packages/storage/embedding/src/index.ts`](../packages/storage/embedding/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-agent-team-profile` | — | [`packages/experimental/agent-team-profile/src/index.ts`](../packages/experimental/agent-team-profile/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-badge-skill-bundle` | — | [`packages/experimental/badge-skill-bundle/src/index.ts`](../packages/experimental/badge-skill-bundle/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-browser-use-runtime` | — | [`packages/experimental/browser-use-runtime/src/index.ts`](../packages/experimental/browser-use-runtime/src/index.ts) |

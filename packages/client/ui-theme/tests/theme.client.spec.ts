@@ -26,7 +26,7 @@ describe('ThemeRuntime', () => {
     const { theme } = make()
     const snapshot = theme.getTheme()
     expect(snapshot.preference).toBe('system')
-    expect(snapshot.skin).toBe('a')
+    expect(snapshot.skin).toBe('default')
     expect(snapshot.fontSizes.text).toBe(14)
     // jsdom matchMedia is absent; system resolves to light.
     expect(snapshot.active.id).toBe('light')
@@ -52,7 +52,7 @@ describe('ThemeRuntime', () => {
     try {
       expect(make().theme.getTheme().skin).toBe('b')
       document.body.dataset.dshSkin = 'z'
-      expect(make().theme.getTheme().skin).toBe('a')
+      expect(make().theme.getTheme().skin).toBe('default')
     } finally {
       delete document.body.dataset.dshSkin
     }

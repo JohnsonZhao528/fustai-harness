@@ -263,6 +263,65 @@ Host service backing `ctx.remote.skills` without activating a cold Agent.
 
 Source: [`packages/api/session-controller/src/skill-catalog.ts`](../../packages/api/session-controller/src/skill-catalog.ts)
 
+<a id="ctxskillmarket--skillmarketservice"></a>
+
+### `ctx.skillMarket` — `SkillMarketService`
+
+Install, enable, disable, and remove skills from configured market indexes.
+
+Installation verifies the declared SHA-256, rejects anything but a plain file/directory tar.gz, validates `SKILL.md`, and only then swaps the directory into the skills root; failures leave the previous copy untouched.
+
+```ts cordis-catalog
+/**
+ * Read the catalog merged with local install state.
+ * @returns Entries, source health, and the install root.
+ */
+@Remote('snapshot') async snapshot(): Promise<SkillMarketSnapshot>
+
+/**
+ * Re-read every index, ignoring the cache.
+ * @returns Fresh entries, source health, and the install root.
+ */
+@Remote('refresh') async refresh(): Promise<SkillMarketSnapshot>
+
+/**
+ * Install or upgrade one catalog skill.
+ * @param request - Catalog name and optional pinned version.
+ * @returns The installed version or a structured failure.
+ */
+@Remote('installSkill') async installSkill(request: SkillMarketInstallRequest): Promise<SkillMarketMutationResult>
+
+/**
+ * Remove one installed skill and its record.
+ * @param request - Installed skill name.
+ * @returns Success or a structured failure.
+ */
+@Remote('removeSkill') async removeSkill(request: SkillMarketNameRequest): Promise<SkillMarketMutationResult>
+
+/**
+ * Move one installed skill between the enabled and disabled roots.
+ * @param request - Installed name and desired state.
+ * @returns Success or a structured failure.
+ */
+@Remote('setEnabled') async setEnabled(request: SkillMarketSetEnabledRequest): Promise<SkillMarketMutationResult>
+
+/**
+ * Add an index URL stored with the market data.
+ * @param request - Absolute HTTPS index URL.
+ * @returns Success or a structured failure.
+ */
+@Remote('addIndex') async addIndex(request: SkillMarketIndexRequest): Promise<SkillMarketMutationResult>
+
+/**
+ * Remove an index URL added from the page.
+ * @param request - Index URL to forget.
+ * @returns Success or a structured failure.
+ */
+@Remote('removeIndex') async removeIndex(request: SkillMarketIndexRequest): Promise<SkillMarketMutationResult>
+```
+
+Source: [`packages/skill/skill-market/src/index.ts`](../../packages/skill/skill-market/src/index.ts)
+
 <a id="ctxskills--skillregistry"></a>
 
 ### `ctx.skills` — `SkillRegistry`

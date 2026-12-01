@@ -119,6 +119,65 @@ MCP prompt templates, human-input elicitation, task-based execution, and resourc
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxmcpmarket--mcpmarketservice"></a>
+
+### `ctx.mcpMarket` — `McpMarketService`
+
+Install, mount, unmount, and remove MCP servers from configured indexes.
+
+An install is a durable record plus a runtime `mcp-client` fiber. Unmounting and removal dispose that fiber, which unregisters the server's tools; the index remains the only source of connection definitions.
+
+```ts cordis-catalog
+/**
+ * Read the catalog merged with local install state.
+ * @returns Entries and source health.
+ */
+@Remote('snapshot') async snapshot(): Promise<McpMarketSnapshot>
+
+/**
+ * Re-read every index, ignoring the cache.
+ * @returns Fresh entries and source health.
+ */
+@Remote('refresh') async refresh(): Promise<McpMarketSnapshot>
+
+/**
+ * Install one catalog server and mount it.
+ * @param request - Catalog id.
+ * @returns Success with the mount state, or a structured failure.
+ */
+@Remote('installServer') async installServer(request: McpMarketIdRequest): Promise<McpMarketMutationResult>
+
+/**
+ * Remove one installed server and dispose its mount.
+ * @param request - Installed server id.
+ * @returns Success or a structured failure.
+ */
+@Remote('removeServer') async removeServer(request: McpMarketIdRequest): Promise<McpMarketMutationResult>
+
+/**
+ * Mount or unmount one installed server.
+ * @param request - Installed id and desired state.
+ * @returns Success with the new state, or a structured failure.
+ */
+@Remote('setEnabled') async setEnabled(request: McpMarketSetEnabledRequest): Promise<McpMarketMutationResult>
+
+/**
+ * Add an index URL stored with the market data.
+ * @param request - Absolute HTTPS index URL.
+ * @returns Success or a structured failure.
+ */
+@Remote('addIndex') async addIndex(request: McpMarketIndexRequest): Promise<McpMarketMutationResult>
+
+/**
+ * Remove an index URL added from the page.
+ * @param request - Index URL to forget.
+ * @returns Success or a structured failure.
+ */
+@Remote('removeIndex') async removeIndex(request: McpMarketIndexRequest): Promise<McpMarketMutationResult>
+```
+
+Source: [`packages/mcp/mcp-market/src/index.ts`](../../packages/mcp/mcp-market/src/index.ts)
+
 <a id="ctxmcpresources--mcpresourceruntime"></a>
 
 ### `ctx.mcpResources` — `McpResourceRuntime`

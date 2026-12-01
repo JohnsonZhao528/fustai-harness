@@ -68,7 +68,7 @@ it.each([[en], [zh]])('blocks the signed-out app behind the sign-in card', (copy
   mount({ status: 'signed-out', attempt: null, links }, copy)
   expect(screen.getByRole('heading', { level: 1, name: copy.webSignInTitle })).toBeTruthy()
   expect(screen.getByText(copy.webSignInDescription).textContent).toBe(copy.webSignInDescription)
-  const signIn = screen.getByRole('button', { name: copy.signIn }) as HTMLButtonElement
+  const signIn = screen.getByRole<HTMLButtonElement>('button', { name: copy.signIn })
   expect(signIn.disabled).toBe(false)
   // The shell renders overlays beside the panels from one 'root' registration, so the gate masks the
   // app instead of unmounting it: `inert` removes the panels from focus, opacity 0 and visibility
@@ -82,9 +82,9 @@ it.each([[en], [zh]])('blocks the signed-out app behind the sign-in card', (copy
 it('holds the card until the first account frame arrives', () => {
   const gate = mount(undefined)
   expect(screen.getByText(en.loading).textContent).toBe(en.loading)
-  expect((screen.getByRole('button', { name: en.signIn }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: en.signIn }).disabled).toBe(true)
   gate.publish({ status: 'signed-out', attempt: null, links })
-  expect((screen.getByRole('button', { name: en.signIn }) as HTMLButtonElement).disabled).toBe(false)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: en.signIn }).disabled).toBe(false)
 })
 
 it.each([[en], [zh]])('names the restart when a sign-in selected another account data root', (copy) => {
@@ -130,7 +130,7 @@ it('reports a refused first frame and retries once an account view arrives', asy
   gate.publish(undefined, true)
   expect(screen.getByRole('heading', { level: 1, name: en.failureTitle })).toBeTruthy()
   expect(screen.getByText(en.failed).textContent).toBe(en.failed)
-  expect((screen.getByRole('button', { name: en.retry }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: en.retry }).disabled).toBe(true)
   gate.publish({ status: 'signed-out', attempt: null, links }, true)
   await act(async () => { screen.getByRole('button', { name: en.retry }).click() })
   expect(gate.start).toHaveBeenCalledOnce()
@@ -139,7 +139,7 @@ it('reports a refused first frame and retries once an account view arrives', asy
 
 it('keeps Cancel inert while the attempt commits its credential', () => {
   const gate = mount(awaitingBrowser('committing'))
-  const cancel = screen.getByRole('button', { name: en.cancel }) as HTMLButtonElement
+  const cancel = screen.getByRole<HTMLButtonElement>('button', { name: en.cancel })
   expect(cancel.disabled).toBe(true)
   cancel.click()
   expect(gate.cancel).not.toHaveBeenCalled()
@@ -150,9 +150,9 @@ it('disables Cancel while a cancellation is in flight', async () => {
   let settle: () => void = () => {}
   gate.cancel.mockImplementation(() => new Promise<void>((resolve) => { settle = resolve }))
   act(() => { screen.getByRole('button', { name: en.cancel }).click() })
-  expect((screen.getByRole('button', { name: en.cancel }) as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: en.cancel }).disabled).toBe(true)
   await act(async () => { settle() })
-  expect((screen.getByRole('button', { name: en.cancel }) as HTMLButtonElement).disabled).toBe(false)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: en.cancel }).disabled).toBe(false)
 })
 
 it('offers a fresh attempt once the device code expires', async () => {

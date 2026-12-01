@@ -96,7 +96,6 @@ it.each([en, zh])('renders account cards without inventing profile data', async 
   mount({ status: 'credential-stored', attempt: null }, copy)
   expect(screen.getByText(copy.signedIn)).toBeTruthy()
   expect(screen.getAllByText(copy.loading)).toHaveLength(1)
-  expect(screen.getByRole('link', { name: copy.usage }).getAttribute('href')).toBe('http://localhost:8081/usage')
   expect(screen.queryByRole('button', { name: copy.signOut })).toBeNull()
   await expect(`${screen.getByRole('region').textContent}\n`).toMatchFileSnapshot(`./expected/account-${copy === en ? 'en' : 'zh'}.txt`)
 })
@@ -122,13 +121,13 @@ it.each([en, zh].flatMap(copy => ([false, true, 'unknown'] as const).map(running
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())} wide openOnboarding={() => {}} openSettings={openSettings}
     t={key => key in copy ? copy[key as AccountKey] : key} />)
-  fireEvent.click(screen.getByRole('button', { name: copy.menu }))
+  fireEvent.click(screen.getByRole('button', { name: copy.settings }))
   expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([copy.settings, copy.signOut])
   await expect(`${screen.getByRole('menu').textContent}\n`).toMatchFileSnapshot(`./expected/menu-${copy === en ? 'en' : 'zh'}.txt`)
   fireEvent.click(screen.getByRole('menuitem', { name: copy.settings }))
   expect(openSettings).toHaveBeenCalledOnce()
   expect(screen.queryByRole('menu')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: copy.menu }))
+  fireEvent.click(screen.getByRole('button', { name: copy.settings }))
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: copy.signOut })) })
   expect(signOut).not.toHaveBeenCalled()
   expect(screen.getByText(running === 'unknown' ? copy.signOutUnknownDescription : running ? copy.signOutRunningDescription : copy.signOutDescription)).toBeTruthy()
@@ -145,12 +144,12 @@ it.each([en, zh])('updates the Settings menu keycaps and accessible combination 
     ...({} as GlobalStandardProps), ...operations, wide: true, settingsOpen: false,
     useAccount: selector => selector(operations.hooks.account.getSnapshot()),
     useTheme: selector => selector(operations.hooks.theme.getSnapshot()),
-    openSettings: vi.fn(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: copy.menu })) }),
+    openSettings: vi.fn(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: copy.settings })) }),
     openOnboarding: vi.fn(),
     t: key => key in copy ? copy[key as AccountKey] : key,
   }
   const view = render(<AccountMenu {...props} settingsShortcut={{ keys: ['⌘', ','], aria: 'Meta+,' }} />)
-  fireEvent.click(screen.getByRole('button', { name: copy.menu }))
+  fireEvent.click(screen.getByRole('button', { name: copy.settings }))
   const settings = screen.getByRole('menuitem', { name: copy.settings })
   expect(settings.getAttribute('aria-keyshortcuts')).toBe('Meta+,')
   expect([...settings.querySelectorAll('kbd')].map(key => key.textContent)).toEqual(['⌘', ','])
@@ -174,8 +173,8 @@ it.each([en, zh])('offers settings from the signed-out account menu', async (cop
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())} wide openOnboarding={() => {}} openSettings={openSettings}
     t={key => key in copy ? copy[key as AccountKey] : key} />)
-  const trigger = screen.getByRole('button', { name: copy.menu })
-  expect(trigger.textContent).toBe(copy.more)
+  const trigger = screen.getByRole('button', { name: copy.settings })
+  expect(trigger.textContent).toBe(copy.settings)
   expect(trigger.querySelector('svg')).not.toBeNull()
   fireEvent.click(trigger)
   expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([copy.settings])
@@ -194,7 +193,7 @@ it('keeps the confirmation dialog open after a failed sign-out', async () => {
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())} wide
     openOnboarding={() => {}} openSettings={() => {}} t={key => key in en ? en[key as AccountKey] : key} />)
-  fireEvent.click(screen.getByRole('button', { name: en.menu }))
+  fireEvent.click(screen.getByRole('button', { name: en.settings }))
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: en.signOut })) })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.signOut })) })
   // The confirmation dialog owns the failure; the launcher renders no error of its own.
@@ -206,7 +205,7 @@ it.each([en, zh])('renders the Platform profile the Host delivered', async (copy
   mount({ status: 'credential-stored', attempt: null }, copy, {
     profile: { status: 'ready', value: { id: null, name: 'Harness Mock (TEST ONLY)', contact: '138****0000' } },
   })
-  expect(screen.getByText('Harness Mock (TEST ONLY)')).toBeTruthy()
+  expect(screen.getByText(copy.signedIn)).toBeTruthy()
   expect(screen.getByText('138****0000')).toBeTruthy()
   expect(screen.queryByText(/¥/)).toBeNull()
   await expect(`${screen.getByRole('region').textContent}\n`).toMatchFileSnapshot(`./expected/details-${copy === en ? 'en' : 'zh'}.txt`)
@@ -222,13 +221,11 @@ it.each([en, zh])('shows the signed-out settings prompt without Platform links',
 })
 
 
-it('opens usage inside Desktop and returns to the same Account settings', async () => {
+it('opens a Platform page inside Desktop and returns to the same Account settings', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const platform: PlatformBridge = { open: vi.fn(async () => {}), setBounds: vi.fn(async () => {}), close: vi.fn(async () => {}) }
-  mount({ status: 'credential-stored', attempt: null }, en, undefined, platform)
-  const usage = screen.getByRole('link', { name: en.usage })
-  act(() => { usage.focus() })
-  await act(async () => { fireEvent.click(usage) })
+  const operations = mount({ status: 'credential-stored', attempt: null }, en, undefined, platform)
+  await act(async () => { operations.openPlatformPage!('usage', () => {}) })
   expect(platform.open).toHaveBeenCalledWith('usage', { x: 0, y: 0, width: 0, height: 0 })
   const back = screen.getByRole('button', { name: en.backToHarness })
   await expect(`${back.parentElement!.parentElement!.textContent}\n`).toMatchFileSnapshot('./expected/platform-header-en.txt')
@@ -236,9 +233,6 @@ it('opens usage inside Desktop and returns to the same Account settings', async 
   expect(platform.close).toHaveBeenCalledOnce()
   expect(screen.queryByRole('button', { name: en.backToHarness })).toBeNull()
   expect(screen.getByRole('region', { name: en.nav })).toBeTruthy()
-  // The overlay's layout cleanup hands the page's return focus back to the link
-  // that opened it, with no dialog to take it instead.
-  expect(document.activeElement).toBe(usage)
 })
 
 it('keeps a return action available when the native document fails to load', async () => {
@@ -246,8 +240,8 @@ it('keeps a return action available when the native document fails to load', asy
   const platform: PlatformBridge = {
     open: vi.fn(async () => { throw new Error('load failed') }), setBounds: vi.fn(async () => {}), close: vi.fn(async () => {}),
   }
-  mount({ status: 'credential-stored', attempt: null }, zh, undefined, platform)
-  await act(async () => { fireEvent.click(screen.getByRole('link', { name: zh.usage })) })
+  const operations = mount({ status: 'credential-stored', attempt: null }, zh, undefined, platform)
+  await act(async () => { operations.openPlatformPage!('usage', () => {}) })
   expect(platform.open).toHaveBeenCalledWith('usage', { x: 0, y: 0, width: 0, height: 0 })
   expect(screen.getByText(zh.platformFailed)).toBeTruthy()
   const back = screen.getByRole('button', { name: zh.backToHarness })
@@ -264,8 +258,8 @@ it.each([en, zh])('retries the failed Platform destination and removes the error
     .mockRejectedValueOnce(new Error('still offline'))
     .mockReturnValueOnce(loaded.promise)
   const platform: PlatformBridge = { open, setBounds: vi.fn(async () => {}), close: vi.fn(async () => {}) }
-  mount({ status: 'credential-stored', attempt: null }, copy, undefined, platform)
-  await act(async () => { fireEvent.click(screen.getByRole('link', { name: copy.usage })) })
+  const operations = mount({ status: 'credential-stored', attempt: null }, copy, undefined, platform)
+  await act(async () => { operations.openPlatformPage!('usage', () => {}) })
   await expect(`${screen.getByRole('dialog').textContent}\n`)
     .toMatchFileSnapshot(`./expected/platform-error-${copy === en ? 'en' : 'zh'}.txt`)
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: copy.platformRetry })) })
@@ -295,8 +289,8 @@ it('ignores a retried document completing after returning to Account', async () 
   const open = vi.fn<PlatformBridge['open']>()
     .mockRejectedValueOnce(new Error('load failed')).mockReturnValueOnce(loaded.promise)
   const platform: PlatformBridge = { open, setBounds: vi.fn(async () => {}), close: vi.fn(async () => {}) }
-  mount({ status: 'credential-stored', attempt: null }, en, undefined, platform)
-  await act(async () => { fireEvent.click(screen.getByRole('link', { name: en.usage })) })
+  const operations = mount({ status: 'credential-stored', attempt: null }, en, undefined, platform)
+  await act(async () => { operations.openPlatformPage!('usage', () => {}) })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.platformRetry })) })
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.backToHarness })) })
   await act(async () => { loaded.resolve(undefined); await loaded.promise })
@@ -305,21 +299,12 @@ it('ignores a retried document completing after returning to Account', async () 
   expect(platform.close).toHaveBeenCalledTimes(2)
 })
 
-it('shows the profile beside the usage link', async () => {
-  mount({ status: 'credential-stored', attempt: null }, en, {
-    profile: { status: 'ready', value: { id: null, name: 'Ready User', contact: '138****0000' } },
-  })
-  expect(screen.getByText('Ready User')).toBeTruthy()
-  expect(screen.queryAllByText(en.loading)).toHaveLength(0)
-  await expect(`${screen.getByRole('region').textContent}\n`).toMatchFileSnapshot('./expected/profile-with-usage.txt')
-})
-
 it('shows an accessible spinner until the usage page finishes loading', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const loaded = Promise.withResolvers<undefined>()
   const platform: PlatformBridge = { open: () => loaded.promise, setBounds: async () => {}, close: async () => {} }
-  mount({ status: 'credential-stored', attempt: null }, en, undefined, platform)
-  await act(async () => { fireEvent.click(screen.getByRole('link', { name: en.usage })) })
+  const operations = mount({ status: 'credential-stored', attempt: null }, en, undefined, platform)
+  await act(async () => { operations.openPlatformPage!('usage', () => {}) })
   const status = screen.getByRole('status', { name: en.loading })
   expect({ accessibleName: status.getAttribute('aria-label'), visibleText: status.textContent }).toMatchInlineSnapshot(`
     {
@@ -333,39 +318,33 @@ it('shows an accessible spinner until the usage page finishes loading', async ()
   expect(screen.queryByRole('status', { name: en.loading })).toBeNull()
 })
 
-it.each([
-  ['Preferred name', '138****0000', 'Preferred name'],
-  [null, '138****0000', '138****0000'],
-  [null, 'u***@example.com', 'u***@example.com'],
-  [null, null, en.signedIn],
-])('uses the sidebar profile label %s / %s', async (name, contact, expected) => {
+it.each([true, false])('labels the sidebar launcher as Settings without profile identity (wide: %s)', async (wide) => {
   const operations = mount({ status: 'credential-stored', attempt: null }, en, {
-    profile: { status: 'ready', value: { id: null, name, contact } },
+    profile: { status: 'ready', value: { id: null, name: 'Preferred name', contact: '138****0000' } },
   })
   cleanup()
   const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
   render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
     useAccount={selector => selector(operations.hooks.account.getSnapshot())}
     useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
-    wide openSettings={() => {}} openOnboarding={() => {}} t={key => en[key as AccountKey]} />)
-  expect(screen.getByRole('button', { name: en.menu }).textContent).toBe(expected)
+    wide={wide} openSettings={() => {}} openOnboarding={() => {}} t={key => en[key as AccountKey]} />)
+  const trigger = screen.getByRole('button', { name: en.settings })
+  expect(trigger.textContent).toBe(wide ? en.settings : '')
+  expect(trigger.querySelector('img')).toBeNull()
+  expect(screen.queryByText('Preferred name')).toBeNull()
+  expect(screen.queryByText('138****0000')).toBeNull()
 })
 
-it('shows the same shared picture outcome in settings and the sidebar', async () => {
+it('shows the shared picture outcome in the settings panel', async () => {
   const avatar: AccountAvatarSnapshot = { status: 'ready', url: 'https://example.test/avatar.png' }
   const operations = mount({ status: 'credential-stored', attempt: null }, en, {
     profile: { status: 'ready', value: { id: null, name: 'User', contact: null, avatarUrl: 'https://example.test/avatar.png' } },
   }, undefined, avatar)
-  const { AccountMenu } = await import('../src/client/AccountMenu.tsx')
-  render(<AccountMenu {...({} as GlobalStandardProps)} {...operations} settingsOpen={false}
-    useAccount={selector => selector(operations.hooks.account.getSnapshot())}
-    useTheme={selector => selector(operations.hooks.theme.getSnapshot())}
-    wide openSettings={() => {}} openOnboarding={() => {}} t={key => en[key as AccountKey]} />)
   const images = document.querySelectorAll('img')
-  expect(images).toHaveLength(2)
-  for (const image of images) expect(image.getAttribute('src')).toBe('https://example.test/avatar.png')
-  for (const image of images) fireEvent.error(image)
-  expect(operations.avatarFailed).toHaveBeenCalledTimes(2)
+  expect(images).toHaveLength(1)
+  expect(images[0]!.getAttribute('src')).toBe('https://example.test/avatar.png')
+  fireEvent.error(images[0]!)
+  expect(operations.avatarFailed).toHaveBeenCalledTimes(1)
   expect(operations.avatarFailed).toHaveBeenCalledWith(avatar)
 })
 
@@ -451,11 +430,10 @@ it.each(['failed', 'expired'] as const)('allows a new sign-in after the attempt 
 it('shows unavailable details and keeps external Platform links usable in a browser', () => {
   mount({ status: 'credential-stored', attempt: null }, en, { profile: { status: 'failed' } })
   expect(screen.getByText(en.profileUnavailable)).toBeTruthy()
-  for (const name of [en.usage, en.accountInfo]) {
-    const event = new MouseEvent('click', { bubbles: true, cancelable: true })
-    screen.getAllByRole('link', { name })[0]!.dispatchEvent(event)
-    expect(event.defaultPrevented).toBe(false)
-  }
+  const link = screen.getByRole('link', { name: en.accountInfo })
+  const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+  link.dispatchEvent(event)
+  expect(event.defaultPrevented).toBe(false)
 })
 
 it('reports a rejected settings login and disables login while initial state is unavailable', async () => {
@@ -524,7 +502,7 @@ it('returns from the usage view without reading the account again', async () => 
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const platform: PlatformBridge = { open: vi.fn(async () => {}), setBounds: vi.fn(async () => {}), close: vi.fn(async () => {}) }
   const operations = mount({ status: 'credential-stored', attempt: null }, en, undefined, platform)
-  await act(async () => { fireEvent.click(screen.getByRole('link', { name: en.usage })) })
+  await act(async () => { operations.openPlatformPage!('usage', () => {}) })
   expect(platform.open).toHaveBeenCalledWith('usage', expect.anything())
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.backToHarness })) })
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -542,8 +520,8 @@ it('reports resize failure, ignores late native failures, and tolerates a remove
   document.body.append(svg)
   onTestFinished(() => { svg.remove() })
   svg.focus()
-  mount({ status: 'credential-stored', attempt: null }, en, undefined, platform)
-  await act(async () => { fireEvent.click(screen.getByRole('link', { name: en.usage })) })
+  const operations = mount({ status: 'credential-stored', attempt: null }, en, undefined, platform)
+  await act(async () => { operations.openPlatformPage!('usage', () => {}) })
   await act(async () => { resize!() })
   expect(platform.setBounds).toHaveBeenCalled()
   expect(screen.getByText(en.platformFailed)).toBeTruthy()

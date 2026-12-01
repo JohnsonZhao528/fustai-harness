@@ -80,22 +80,28 @@
   background: var(--preview-accent);
 }
 
+.previewDefault {
+  --preview-bg: #ffffff;
+  --preview-surface: #f2f4f7;
+  --preview-accent: #4176e6;
+}
+
 .previewA {
-  --preview-bg: #f5f3ed;
-  --preview-surface: #ffffff;
+  --preview-bg: #f0ece2;
+  --preview-surface: #fdfbf6;
   --preview-accent: #0e7a63;
 }
 
 .previewB {
-  --preview-bg: #0b0b0c;
-  --preview-surface: #1b1b1f;
-  --preview-accent: #c8f751;
+  --preview-bg: #e8ecf0;
+  --preview-surface: #fafbfd;
+  --preview-accent: #5f7000;
 }
 
 .previewC {
-  --preview-bg: #fbf7f2;
-  --preview-surface: #ffffff;
-  --preview-accent: #d9552f;
+  --preview-bg: #faf3e8;
+  --preview-surface: #fffcf6;
+  --preview-accent: #c0451f;
 }
 
 .skinText {

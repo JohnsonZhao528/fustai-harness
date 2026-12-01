@@ -78,6 +78,10 @@ interface GenericSkip {
 const GENERIC_SKIPS: readonly GenericSkip[] = [
   // `Symbol.for('schemastery')` and the `vendor:` metadata field are upstream identifiers.
   { file: 'vendor/schemastery/src/index.ts', upstream: ['schemastery'] },
+  // The prebuilt remote bundle inlines the vendored schemastery runtime, whose
+  // global Symbol key and Standard Schema `vendor` field are the same upstream
+  // identifiers the vendored source keeps.
+  { file: 'apps/desktop/vendor/ds-harness-remote/dist/index.js', upstream: ['schemastery'] },
   // Narrows a Standard Schema by the same upstream `vendor:` identifier.
   { file: 'vendor/loader/src/config/diff.ts', upstream: ['schemastery'] },
   // Native schema detection and its fixture share the vendored runtime's Symbol.for identifier.

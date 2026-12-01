@@ -26,6 +26,11 @@ it('omits development artifacts while preserving executable modules, assets and 
     'node-pty/prebuilds/linux-x64/pty.node', 'node-pty/prebuilds/darwin-x64/pty.node',
     'node-pty/prebuilds/win32-x64/conpty.pdb',
     '@koromix/koffi-win32-x64/win32_x64/koffi.lib',
+    'onnxruntime-node/bin/napi-v3/darwin/arm64/onnxruntime_binding.node',
+    'onnxruntime-node/bin/napi-v3/darwin/x64/libonnxruntime.1.21.0.dylib',
+    'onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1.21.0',
+    'onnxruntime-node/bin/napi-v3/linux/arm64/onnxruntime_binding.node',
+    'onnxruntime-node/bin/napi-v3/win32/arm64/onnxruntime.dll',
     '@mixmark-io/domino/test/entities.html',
     '@mixmark-io/domino/.yarn/plugins/@yarnpkg/plugin-version.cjs',
     '@mixmark-io/domino/.yarn/versions/release.yml',
@@ -46,6 +51,9 @@ it('omits development artifacts while preserving executable modules, assets and 
     'node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe',
     'node-pty/third_party/conpty/win10-x64/OpenConsole.exe',
     '@koromix/koffi-win32-x64/win32_x64/koffi.node',
+    'onnxruntime-node/bin/napi-v3/win32/x64/onnxruntime.dll',
+    'onnxruntime-node/bin/napi-v3/win32/x64/onnxruntime_binding.node',
+    'onnxruntime-node/lib/index.js', 'onnxruntime-node/package.json',
     '@mixmark-io/domino/lib/HTMLParser.js', '@mixmark-io/domino/lib/EntityParser.js',
     '@mixmark-io/domino/LICENSE', '@mixmark-io/domino/package.json',
     'example/.yarn/runtime.cjs', '@mixmark-io/domino/.yarn-data.json',
@@ -89,6 +97,16 @@ it('retains native prebuilds for the selected macOS architecture', () => {
   expect(desktopRuntimeFileExclusion('node-pty/prebuilds/darwin-arm64/pty.node', mac, 'darwin-arm64')).toBeUndefined()
   expect(desktopRuntimeFileExclusion('node-pty/prebuilds/darwin-x64/pty.node', mac, 'darwin-arm64')).toBeDefined()
   expect(desktopRuntimeFileExclusion('node-pty/prebuilds/win32-x64/conpty.node', mac, 'darwin-arm64')).toBeDefined()
+})
+
+it('retains only the selected onnxruntime-node platform binaries', () => {
+  const linuxArm = { platform: 'linux' as const, arch: 'arm64' }
+  expect(desktopRuntimeFileExclusion('onnxruntime-node/bin/napi-v3/linux/arm64/onnxruntime_binding.node', linuxArm, 'linux-arm64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1.21.0', linuxArm, 'linux-arm64')).toBeDefined()
+  expect(desktopRuntimeFileExclusion('onnxruntime-node/bin/napi-v3/win32/x64/onnxruntime.dll', linuxArm, 'linux-arm64')).toBeDefined()
+  expect(desktopRuntimeFileExclusion('onnxruntime-node/bin/napi-v3/darwin/arm64/libonnxruntime.dylib', linuxArm, 'linux-arm64')).toBeDefined()
+  expect(desktopRuntimeFileExclusion('onnxruntime-node/bin/napi-v3', linuxArm, 'linux-arm64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('onnxruntime-node/lib/index.js', linuxArm, 'linux-arm64')).toBeUndefined()
 })
 
 it.each([

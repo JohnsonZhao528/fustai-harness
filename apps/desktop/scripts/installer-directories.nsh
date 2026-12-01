@@ -14,6 +14,8 @@ Var dshRecoveryStopped
 
 ; MoveFileEx preserves the destination and exposes the Windows error before rollback changes it.
 ; Open files inside a directory can make its rename return access denied (5).
+; Retries cover handles that close only after the application has finished quitting; the growing delay is
+; capped so the whole budget stays near 18 seconds before the swap is reported as failed.
 !macro dshDirectoryOperation SOURCE DESTINATION RESULT PHASE
   Push $0
   Push $1
@@ -49,10 +51,13 @@ Var dshRecoveryStopped
       ${ExitDo}
     ${EndIf}
     IntOp $0 $0 + 1
-    ${If} $0 >= 10
+    ${If} $0 >= 20
       ${ExitDo}
     ${EndIf}
     IntOp $1 $0 * 250
+    ${If} $1 > 1000
+      StrCpy $1 1000
+    ${EndIf}
     Sleep $1
   ${Loop}
   Pop $2

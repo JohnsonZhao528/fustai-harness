@@ -16,6 +16,8 @@ export type DesktopUpdateFailureKind =
 export interface DesktopUpdatePresentation {
   readonly phase: 'idle' | 'checking' | 'available' | 'downloading' | 'verifying' | 'installing' | 'ready' | 'error'
   readonly version?: string
+  /** The published release is required, so it cannot be postponed once it is ready. */
+  readonly mandatory?: true
   readonly percent?: number
   readonly failure?: DesktopUpdateFailureKind
 }
@@ -23,7 +25,11 @@ export interface DesktopUpdatePresentation {
 /** Optional carrier API; it cannot select artifacts or authorize installation. */
 export interface DesktopUpdateBridge {
   status(): Promise<DesktopUpdatePresentation>
-  open(): Promise<void>
+  /**
+   * Start the shell-owned update flow.
+   * @param manual - Whether the user explicitly asked to check; the shell then asks before downloading.
+   */
+  open(manual?: boolean): Promise<void>
   subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
 }
 

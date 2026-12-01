@@ -6,11 +6,12 @@ import z from '@deepseek-ai/schemastery'
 export const THEME_PREFERENCES = ['light', 'dark', 'system'] as const
 
 /**
- * Built-in skins accepted at the settings boundary. A skin re-hues the
- * palette (surfaces, text, accent, corner radii) independently of the
- * light/dark preference, which keeps deciding the palette side in use.
+ * Built-in skins accepted at the settings boundary. `default` keeps the base
+ * product palette; the others re-hue surfaces, text, accent, and corner radii
+ * independently of the light/dark preference, which keeps deciding the palette
+ * side in use.
  */
-export const THEME_SKINS = ['a', 'b', 'c'] as const
+export const THEME_SKINS = ['default', 'a', 'b', 'c'] as const
 
 /** Settings namespace owned by the theme plugin. */
 export const THEME_SETTINGS_NAMESPACE = 'ui-theme'
@@ -34,7 +35,7 @@ export const DEFAULT_PREFERENCE: ThemePreference = 'system'
 export type ThemeSkin = typeof THEME_SKINS[number]
 
 /** Default skin when the user-settings document has no override. */
-export const DEFAULT_SKIN: ThemeSkin = 'a'
+export const DEFAULT_SKIN: ThemeSkin = 'default'
 
 /** Smallest accepted content font size (px). */
 export const FONT_SIZE_MIN = 10

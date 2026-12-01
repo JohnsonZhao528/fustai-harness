@@ -33,6 +33,10 @@ allowBuilds:
   lefthook: true
   # Cross-platform boundary for the persistent PTY backend, including ConPTY on Windows.
   node-pty: true
+  # The local ONNX embedding runtime copies its platform-specific ONNX binary during install.
+  onnxruntime-node: true
+  # Image preprocessing pulled in by @huggingface/transformers; the text-only embedding provider never calls it.
+  sharp: false
   # Pulled in by @earendil-works/pi-ai (optional LLM API backend). pnpm lists
   # them only because they ship lifecycle scripts, but those are no-ops we don't
   # need, so we deny them — install still succeeds.

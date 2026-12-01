@@ -24,14 +24,19 @@ export class DesktopUpdateSource {
     })
   }
 
-  /** Invoke one user action; subsequent clicks join the shell-owned operation. */
-  open(): void {
+  /** Whether this build runs inside the Desktop shell with an update source. */
+  get available(): boolean { return this.bridge !== undefined }
+
+  /**
+   * Invoke one user action; clicks during a running phase reach the shell, which reports the current progress.
+   * @param manual Whether the user explicitly asked to update, which makes the shell confirm before downloading.
+   */
+  open(manual = false): void {
     if (!this.live || this.bridge === undefined) return
     const state = this.store.getSnapshot()
-    if (state.opening || (state.presentation !== undefined
-      && ['checking', 'downloading', 'verifying', 'installing'].includes(state.presentation.phase))) return
+    if (state.opening) return
     this.store.set({ ...state, opening: true })
-    void this.bridge.open().catch(() => {
+    void this.bridge.open(manual).catch(() => {
       if (this.live) this.store.set({ ...this.store.getSnapshot(), failed: true })
     }).finally(() => {
       if (this.live) this.store.set({ ...this.store.getSnapshot(), opening: false })

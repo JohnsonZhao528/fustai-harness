@@ -1056,8 +1056,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ThemePreference = typeof THEME_PREFERENCES[number];',
   },
   {
+    name: 'ThemeSkin',
+    declaration: 'export type ThemeSkin = typeof THEME_SKINS[number];',
+  },
+  {
     name: 'ThemeSnapshot',
-    declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    fontSizes: FontSizes;\n    fontFamilies: FontFamilies;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n}',
+    declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    skin: ThemeSkin;\n    fontSizes: FontSizes;\n    fontFamilies: FontFamilies;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n}',
   },
   {
     name: 'ThemeTokenModes',

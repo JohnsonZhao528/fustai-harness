@@ -68,6 +68,9 @@ import * as StagehandBrowserTools from '@deepseek-ai/dsh-experimental-browser-us
 import type TeamService from '@deepseek-ai/dsh-experimental-agent-team'
 import * as ToolTeam from '@deepseek-ai/dsh-experimental-tool-agent-team'
 import * as ToolTodo from '@deepseek-ai/dsh-tool-todo'
+import * as ToolKnowledgeSearch from '@deepseek-ai/dsh-tool-knowledge-search'
+import type KnowledgeBaseService from '@deepseek-ai/dsh-knowledge-base'
+import type WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import type PluginManager from '@deepseek-ai/dsh-plugin-manager'
 import * as PluginManagerTools from '@deepseek-ai/dsh-plugin-manager/tools'
 import type PluginMarket from '@deepseek-ai/dsh-plugin-market'
@@ -571,6 +574,22 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'The kind-agnostic background-job controller: background bash commands and PTY sends are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers\' `ctx.jobs.start()`.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-knowledge-search',
+    dir: 'tool-knowledge-search',
+    source: 'packages/storage/tool-knowledge-search/src/index.ts',
+    requires: ['ctx.tools', 'ctx.knowledgeBase', 'ctx.workingDirectory', 'ctx.workspaceRegistry'],
+    writes: ['tool/call', 'tool/result'],
+    async mount(ctx) {
+      // Schema harvest never searches entries or resolves a workspace, so the
+      // injected seams stay inert stubs.
+      ctx.provide('knowledgeBase', {} as KnowledgeBaseService)
+      ctx.provide('workspaceRegistry', {} as WorkspaceRegistry)
+      await ctx.plugin(ToolKnowledgeSearch)
+    },
+    note:
+      'knowledge_search always searches the user-level memory plus the calling session\'s project memory; a workspace lookup failure keeps the user-level results and logs a warning.',
   },
   {
     pkg: '@deepseek-ai/dsh-experimental-tool-agent-team',

@@ -292,6 +292,22 @@
   color: var(--dsw-alias-label-primary);
 }
 
+.iconButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.iconButton:disabled:hover {
+  background: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* The card's one destructive action: as quiet as its neighbor until reached
+   for, then announced in the error color. */
+.removeButton:hover:not(:disabled) {
+  color: var(--dsw-alias-state-error-primary);
+}
+
 .iconButton:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -1px;
@@ -347,6 +363,20 @@
   margin: 0;
   font-size: 12px;
   color: var(--dsw-alias-state-error-primary);
+}
+
+/* A completed change whose effect is not visible yet (a restart, or a
+   declaration a higher layer still provides). */
+.notice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* Destructive confirmation: the primary button painted in the error color. */
+.dangerButton {
+  --dsw-alias-button-primary-fill: var(--dsw-alias-state-error-primary);
+  --dsw-alias-button-primary-hover: var(--dsw-alias-state-error-primary);
 }
 
 /* The conversational authoring entry, after the card grid. Dashed like the

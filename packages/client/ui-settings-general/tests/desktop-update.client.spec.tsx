@@ -50,6 +50,15 @@ function fixture() {
 
 const available = { phase: 'available', version: '1.0.1' } as const
 
+it('forwards an explicit manual check and labels a required release', async () => {
+  const f = fixture()
+  await act(async () => { f.status.resolve({ phase: 'available', version: '1.0.1', mandatory: true }) })
+  expect(screen.getByRole('button', { name: zh['desktop.update.mandatory'] })).toBeTruthy()
+  f.source.open(true)
+  expect(f.open).toHaveBeenCalledWith(true)
+  f.view.unmount()
+})
+
 it('renders nothing outside the Desktop carrier', () => {
   const source = new DesktopUpdateSource(undefined)
   const view = render(<DesktopUpdateIndicator wide hidden={false} t={translate(zh)}
@@ -104,11 +113,11 @@ it('accepts initial status, coalesces actions, and ignores late events and actio
     expect(screen.getByRole('button', { name: '新版本' })).toBeTruthy()
     await f.emit({ phase: 'verifying', version: available.version })
     f.source.open()
-    expect(f.open).not.toHaveBeenCalled()
+    expect(f.open).toHaveBeenCalledTimes(1)
     await f.emit(available)
     f.open.mockImplementationOnce(() => pending.promise)
     act(() => { f.source.open(); f.source.open() })
-    expect(f.open).toHaveBeenCalledOnce()
+    expect(f.open).toHaveBeenCalledTimes(2)
     const state = f.source.store.getSnapshot()
     f.view.unmount()
     f.source.open()

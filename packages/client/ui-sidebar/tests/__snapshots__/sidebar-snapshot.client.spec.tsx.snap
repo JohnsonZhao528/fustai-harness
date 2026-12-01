@@ -122,7 +122,7 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
             >
               <svg
                 aria-hidden="true"
-                data-content="48376aa0"
+                data-content="e1b1cc95"
                 fill="none"
                 height="24"
                 viewBox="0 0 24 24"
@@ -138,18 +138,9 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
               style="display: contents;"
             >
               <span
-                class="localBuildBrand"
+                class="fallbackBrandName"
               >
-                <span
-                  class="localBuildTitle"
-                >
-                  FustAI Local Build
-                </span>
-                <span
-                  class="buildVersion"
-                >
-                  1.2.3-rc.4-abc1234-dirty
-                </span>
+                FustAI Harness
               </span>
             </div>
           </span>
@@ -262,7 +253,7 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
           >
             <svg
               aria-hidden="true"
-              data-content="48376aa0"
+              data-content="e1b1cc95"
               fill="none"
               height="24"
               viewBox="0 0 24 24"
@@ -374,7 +365,7 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
             >
               <svg
                 aria-hidden="true"
-                data-content="48376aa0"
+                data-content="e1b1cc95"
                 fill="none"
                 height="24"
                 viewBox="0 0 24 24"
@@ -390,18 +381,9 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
               style="display: contents;"
             >
               <span
-                class="localBuildBrand"
+                class="fallbackBrandName"
               >
-                <span
-                  class="localBuildTitle"
-                >
-                  FustAI Local Build
-                </span>
-                <span
-                  class="buildVersion"
-                >
-                  1.2.3-rc.4-abc1234-dirty
-                </span>
+                FustAI Harness
               </span>
             </div>
           </span>
@@ -517,7 +499,7 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
             >
               <svg
                 aria-hidden="true"
-                data-content="48376aa0"
+                data-content="e1b1cc95"
                 fill="none"
                 height="24"
                 viewBox="0 0 24 24"
@@ -533,18 +515,9 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
               style="display: contents;"
             >
               <span
-                class="localBuildBrand"
+                class="fallbackBrandName"
               >
-                <span
-                  class="localBuildTitle"
-                >
-                  FustAI 本地构建
-                </span>
-                <span
-                  class="buildVersion"
-                >
-                  1.2.3-rc.4-abc1234-dirty
-                </span>
+                FustAI Harness
               </span>
             </div>
           </span>

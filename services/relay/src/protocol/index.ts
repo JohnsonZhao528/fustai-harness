@@ -1082,21 +1082,21 @@ export const browserAuthorizationExchangeResponseSchema: z.ZodType<BrowserAuthor
   account: boundedUtf8Schema(1, 254).refine(value => value.trim().length > 0),
 }).strict()
 
-export const remoteMessageSchema = z.object({
+export const remoteMessageSchema: z.ZodType<RemoteMessage> = z.object({
   v: z.literal(PROTOCOL_VERSION),
   id: z.string().min(1),
   type: messageTypeSchema,
   timestamp: z.number().int().positive(),
   payload: z.unknown(),
-}) as unknown as z.ZodType<RemoteMessage>
+})
 
-export const controlFrameSchema = z.object({
+export const controlFrameSchema: z.ZodType<ControlFrame> = z.object({
   v: z.literal(PROTOCOL_VERSION),
   id: z.string().min(1),
   type: controlFrameTypeSchema,
   timestamp: z.number().int().positive(),
   payload: z.unknown(),
-}).strict() as unknown as z.ZodType<ControlFrame>
+}).strict()
 
 export const relayDataFrameSchema: z.ZodType<RelayDataFrame> = z.object({
   v: z.literal(PROTOCOL_VERSION),
@@ -1298,15 +1298,15 @@ const controlFramePayloadSchemas: Record<ControlFrameType, z.ZodType> = {
   'error': controlErrorPayloadSchema,
 }
 
-export const rpcRequestPayloadSchema = z.object({
+export const rpcRequestPayloadSchema: z.ZodType<RpcRequestPayload> = z.object({
   method: rpcMethodSchema,
   params: z.unknown(),
-}) as unknown as z.ZodType<RpcRequestPayload>
+})
 
-export const rpcResponsePayloadSchema = z.object({
+export const rpcResponsePayloadSchema: z.ZodType<RpcResponsePayload> = z.object({
   requestId: z.string().min(1),
   result: z.unknown(),
-}) as unknown as z.ZodType<RpcResponsePayload>
+})
 
 export const rpcErrorPayloadSchema: z.ZodType<RpcErrorPayload> = z.object({
   requestId: z.string().min(1),

@@ -62,7 +62,7 @@ export { AGENT_PRESET_SETTINGS_NS, writeDefaultPreset } from './settings-store.t
 
 /** Required services (cordis fiber inject). */
 export const inject = [
-  'slots', 'sessions', 'locale', 'remote', 'remote.agentPresets', 'remote.settings', 'configForms',
+  'slots', 'sessions', 'locale', 'remote', 'remote.agentPresets', 'remote.pluginManager', 'remote.settings', 'configForms',
 ]
 
 /**
@@ -259,6 +259,7 @@ export function apply(ctx: ClientContext): void {
     closeView: () => { section.closeView() },
     ...creatorDraft === undefined ? {} : { startCreatorDraft: creatorDraft },
     makeDefault: (id: string) => section.makeDefault(id, captureBlankSessionSync()),
+    remove: (id: string) => section.remove(id, captureBlankSessionSync()),
   })
 
   // Ordered after Models: choosing a model is routine, and composing an

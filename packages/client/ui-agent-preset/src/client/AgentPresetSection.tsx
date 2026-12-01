@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Button, IconBrowseOutlineRegular, IconPlusOutlineRegular, Modal, Tag, Tooltip,
+  Button, IconBrowseOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, Modal, Tag, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
@@ -27,6 +27,8 @@ export interface AgentPresetSectionInjected {
   /** Close the read-only viewer. */
   closeView: () => void
   makeDefault: (id: string) => Promise<void>
+  /** Delete a custom preset, removing the bundle that declares it. */
+  remove: (id: string) => Promise<void>
 }
 /** Props assembled by the settings renderer. */
 export type AgentPresetSectionProps = PropsRuntime<'settings.section'> & PropsLocale<'settings.agentPreset'> & InjectFace<AgentPresetSectionInjected>
@@ -62,7 +64,7 @@ function CardDescription({ text }: { text: string }): ReactNode {
  * @returns The preset settings section.
  */
 export function AgentPresetSection({
-  useAgentPresetSection, load, view, closeView, makeDefault, startCreatorDraft,
+  useAgentPresetSection, load, view, closeView, makeDefault, remove, startCreatorDraft,
   close: closeSettings, useDeveloperTools, t,
 }: AgentPresetSectionProps) {
   const state = useAgentPresetSection(value => value)
@@ -71,12 +73,15 @@ export function AgentPresetSection({
     content: NonNullable<ReturnType<typeof presetGuide>>
     page: PresetGuidePage
   } | null>(null)
+  const [removal, setRemoval] = useState<{ id: string; name: string } | null>(null)
   const viewTrigger = useRef<HTMLButtonElement | null>(null)
+  const removeTrigger = useRef<HTMLButtonElement | null>(null)
   const closeViewOnUnmount = useRef(closeView)
   useEffect(() => { void load() }, [load])
   useLayoutEffect(() => { closeViewOnUnmount.current = closeView }, [closeView])
   useEffect(() => () => { closeViewOnUnmount.current() }, [])
   const closeViewer = () => { closeView(); viewTrigger.current?.focus() }
+  const closeRemoval = () => { setRemoval(null); removeTrigger.current?.focus() }
   const viewed = state.view
   const viewedRow = viewed === null ? undefined : state.rows.find(row => row.id === viewed.id)
   const viewedTitle = viewed === null ? '' : viewedRow === undefined ? viewed.title : presetDisplayText(viewedRow, t).name
@@ -102,6 +107,7 @@ export function AgentPresetSection({
     <h2 className={css.title}>{t('nav')}</h2>
     <p className={css.intro}>{t('sectionIntro')}</p>
     {state.error === null ? null : <p className={css.error} role="alert">{state.error}</p>}
+    {state.notice === null ? null : <p className={css.notice} role="status">{state.notice}</p>}
     {([true, false] as const).map((builtIn) => {
       const rows = state.rows.filter(row => isBuiltInPreset(row) === builtIn
         && (developerTools || !requiresCodingTools(row)))
@@ -152,6 +158,19 @@ export function AgentPresetSection({
                   onClick={(event) => { viewTrigger.current = event.currentTarget; void view(row.id) }}>
                   <IconBrowseOutlineRegular />
                 </button>
+                {/* Deleting is offered only where the roster reports a removable
+                  source bundle: a shipped preset has none, and neither does a
+                  declaration this profile's loader cannot unload. */}
+                {builtIn || !state.removable.includes(row.id) ? null : (
+                  <button type="button" className={`${css.iconButton} ${css.removeButton}`} data-tip={t('remove')}
+                    aria-label={`${t('remove')}: ${display.name}`} disabled={state.saving}
+                    onClick={(event) => {
+                      removeTrigger.current = event.currentTarget
+                      setRemoval({ id: row.id, name: display.name })
+                    }}>
+                    <IconTrashOutlineRegular />
+                  </button>
+                )}
               </div>
             </li>
           })}
@@ -172,5 +191,24 @@ export function AgentPresetSection({
       footer={<Button variant="outline" autoFocus onClick={closeViewer}>{t('close')}</Button>}>
       {viewed === null ? null : <pre className={css.viewerCode}>{viewed.content}</pre>}
     </Modal>
+    <Modal open={removal !== null} onClose={closeRemoval} closeLabel={t('close')}
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          event.stopPropagation()
+          closeRemoval()
+        } else trapPresetReaderTab(event)
+      }}
+      title={removal === null ? '' : t('removeConfirmTitle', { name: removal.name })}
+      description={t('removeConfirmDescription')} className={css.dialog as string}
+      footer={<>
+        <Button variant="outline" data-modal-autofocus onClick={closeRemoval}>{t('cancel')}</Button>
+        <Button variant="primary" className={css.dangerButton} disabled={state.saving} onClick={() => {
+          const target = removal
+          if (target === null) return
+          closeRemoval()
+          void remove(target.id)
+        }}>{t('removeConfirm')}</Button>
+      </>} />
   </section>
 }

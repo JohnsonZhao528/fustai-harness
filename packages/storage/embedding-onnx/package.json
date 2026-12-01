@@ -1,0 +1,51 @@
+{
+  "name": "@deepseek-ai/dsh-embedding-onnx",
+  "description": "Local ONNX text embedding provider (ctx.embedding) via @huggingface/transformers and onnxruntime-node",
+  "version": "0.2.6",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "packages/storage/embedding-onnx"
+  },
+  "type": "module",
+  "scripts": {
+    "build": "tsdown --config-loader native",
+    "prune": "tsx scripts/prune-runtime.ts"
+  },
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "runtime/assets.json",
+    "lib/types/**/*.d.ts"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@deepseek-ai/schemastery": "workspace:~",
+    "@deepseek-ai/dsh-timeout": "workspace:*",
+    "@deepseek-ai/dsh-embedding": "workspace:*",
+    "zod": "4.4.3",
+    "@huggingface/transformers": "^3.5.0",
+    "onnxruntime-node": "^1.20.1"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-embedding": "workspace:*"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-embedding": "workspace:*",
+    "tsx": "^4.23.13"
+  }
+}

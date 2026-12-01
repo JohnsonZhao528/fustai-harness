@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.6/knowledge-base-conversation-capture/guide.md
+/:
+  en: 5669775381a4e88a
+  zh: f11a7e1414b14734
+/the-knowledge-base-captures-conversations-instead-of-importing-transcripts:
+  en: 8e253bf2fcd7b76c
+  zh: 4fa19d1c41bd4763
+/the-knowledge-base-captures-conversations-instead-of-importing-transcripts/change:
+  en: 6aa134082f1aef0d
+  zh: e8455cd981dcff48
+/the-knowledge-base-captures-conversations-instead-of-importing-transcripts/migration:
+  en: 6efe69a51a357d85
+  zh: 75df90d2e67fa19c

@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/mcp/mcp-market/README.md
+/:
+  en: 4e0d38ea835ebbec
+  zh: 3e557d44e3844a6d
+/deepseek-ai-dsh-mcp-market:
+  en: ab346931944444b5
+  zh: 56170b8be8b1fa2d
+/deepseek-ai-dsh-mcp-market/summary:
+  en: 3fb55999de2cc1fe
+  zh: fc70f5a15b00319e
+/deepseek-ai-dsh-mcp-market/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 82bbd1ae631975a1
+/deepseek-ai-dsh-mcp-market/use-this-package:
+  en: c6a694adac4d1dec
+  zh: 5bdddd4b3e36589e
+/deepseek-ai-dsh-mcp-market/understand-the-implementation:
+  en: 0ed6ca17b5a9dca9
+  zh: f4bf4487a63506a4
+/deepseek-ai-dsh-mcp-market/further-exploration:
+  en: de69104782b8928e
+  zh: a667bbf9a380673b
+/deepseek-ai-dsh-mcp-market/model-experience:
+  en: f64098c61a002ace
+  zh: 1593faca1ac6d4a5
+/deepseek-ai-dsh-mcp-market/model-experience/kv-cache-effect:
+  en: ca75c51c89c2c9b0
+  zh: f57cc48a1b5cbfa9
+/deepseek-ai-dsh-mcp-market/known-limitations-and-deferred-work:
+  en: 57ee6c5326f95d11
+  zh: d4c8f7f54759e3c6
+/deepseek-ai-dsh-mcp-market/known-limitations-and-deferred-work/dev-note:
+  en: 115e47f20a5a5fca
+  zh: 6f6a2bb05ffd4e3f

@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for 2026-11-28-knowledge-base-memory-supply-retrieval.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-11-28-knowledge-base-memory-supply-retrieval.md
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness:
+  en: fe3f0dea9e45e98a
+  zh: bd97aaddedea2b3b
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness/problem:
+  en: 671b24dee0f4e5a7
+  zh: 2e18de54126947ce
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness/decision:
+  en: 27c2816ee8fc2c88
+  zh: ffe1912dce1c7bfa
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness/closing-the-weak-points:
+  en: 7415f3c2baa0b5ff
+  zh: 688de695de1cd564
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness/environment-behaviour:
+  en: aa37c123d83b5cfb
+  zh: a6d7575df3357683
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness/upgrade-and-migration:
+  en: 3126009e8aa394e4
+  zh: b5d5ffd3211095b4
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness/alternatives-considered:
+  en: 4836678b84ebe1f6
+  zh: 2de0210a58c0cfbf
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness/testing:
+  en: d302f7a29eaa358b
+  zh: a100f152501dd5b8
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness/consequences:
+  en: d3e077e9e736c2fc
+  zh: efa9265d70a95996
+/agent-note-knowledge-base-memory-supply-retrieval-and-freshness/deferred:
+  en: fdc20d978f4712ac
+  zh: c7d5b043622fefdf

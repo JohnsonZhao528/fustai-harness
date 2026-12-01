@@ -25,6 +25,7 @@ export type SkinRowComponentProps =
 
 /** Card order, copy keys, and the preview palette class per built-in skin. */
 const SKINS: readonly { id: ThemeSkin; labelKey: ThemeKey; descriptionKey: ThemeKey; previewClass: string | undefined }[] = [
+  { id: 'default', labelKey: 'skin.default', descriptionKey: 'skin.default.description', previewClass: css.previewDefault },
   { id: 'a', labelKey: 'skin.a', descriptionKey: 'skin.a.description', previewClass: css.previewA },
   { id: 'b', labelKey: 'skin.b', descriptionKey: 'skin.b.description', previewClass: css.previewB },
   { id: 'c', labelKey: 'skin.c', descriptionKey: 'skin.c.description', previewClass: css.previewC },

@@ -134,6 +134,40 @@
     - id: schedule
       name: '@deepseek-ai/dsh-schedule'
 
+    # The Skills market service owns the configured index list and the
+    # installed-skill records, and performs the download/verify/install
+    # pipeline into the host skills root. Index sources start empty: the
+    # market page adds them.
+    - id: skill-market
+      name: '@deepseek-ai/dsh-skill-market'
+
+    # MCP market service: index sources, install records, and runtime mounts of
+    # installed MCP servers through mcp-client. Index sources start empty.
+    - id: mcp-market
+      name: '@deepseek-ai/dsh-mcp-market'
+
+    # Built-in knowledge base: durable notes behind the Knowledge page. Configure
+    # `provider` and `model` together to enable model-organized importing.
+    - id: knowledge-base
+      name: '@deepseek-ai/dsh-knowledge-base'
+      config:
+        provider: account
+        model: deepseek-flash
+        maxInputBytes: 24000
+        maxOutputTokens: 1024
+        timeoutMs: 60000
+        maxReclassifyPerPass: 50
+
+    # Local ONNX text-embedding provider behind ctx.embedding, read by the
+    # knowledge base above for semantic ranking. Activation inspects the
+    # platform and cache, then prepares weights in the background into
+    # `dataRoot`; a missing cache, an offline host, or an unsupported platform
+    # (Intel macOS) leaves recall on keyword-only rather than blocking startup.
+    - id: embedding-onnx
+      name: '@deepseek-ai/dsh-embedding-onnx'
+      config:
+        dataRoot: !!js dshHomePath('embedding', 'onnx')
+
     # Account card in Settings and the remote state/login methods behind it.
     - id: ui-settings-account
       name: '@deepseek-ai/dsh-client-ui-settings-account'
@@ -393,6 +427,18 @@
     # service mounted above.
     - id: ui-schedule
       name: '@deepseek-ai/dsh-client-ui-schedule'
+
+    # Skills market page over the Host `skillMarket` Remote mounted above.
+    - id: ui-skill-market
+      name: '@deepseek-ai/dsh-client-ui-skill-market'
+
+    # MCP market page over the Host `mcpMarket` Remote mounted above.
+    - id: ui-mcp-market
+      name: '@deepseek-ai/dsh-client-ui-mcp-market'
+
+    # Knowledge page over the Host `knowledgeBase` Remote mounted above.
+    - id: ui-knowledge-base
+      name: '@deepseek-ai/dsh-client-ui-knowledge-base'
 
     # Goal surface: GoalBar in the input dock over the goal session projection.
     - id: ui-goal

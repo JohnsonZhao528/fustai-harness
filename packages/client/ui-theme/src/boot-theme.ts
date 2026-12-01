@@ -18,9 +18,10 @@ import {
  * instead of flashing the default palette.
  */
 const SKIN_BACKGROUNDS = {
-  a: { light: '#f5f3ed', dark: '#121310' },
-  b: { light: '#f7f7f5', dark: '#0b0b0c' },
-  c: { light: '#fbf7f2', dark: '#141110' },
+  default: { light: '#ffffff', dark: '#151517' },
+  a: { light: '#f0ece2', dark: '#121310' },
+  b: { light: '#e8ecf0', dark: '#0b0b0c' },
+  c: { light: '#faf3e8', dark: '#141110' },
 } as const satisfies Record<ThemeSkin, { light: string; dark: string }>
 
 /** CSS that colors the document canvas before any script executes. */

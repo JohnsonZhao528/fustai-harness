@@ -25,6 +25,27 @@ afterEach(() => {
   filesystem.canonicalized.length = 0
 })
 
+/**
+ * Whether this process can create a file symlink. Windows needs
+ * SeCreateSymbolicLinkPrivilege (developer mode or an elevated shell), which an
+ * unelevated local run lacks while CI runners have it. A directory junction
+ * needs no privilege and substitutes for a directory link, but not for a file
+ * link, so only the cases that exercise a symlinked file consult this probe.
+ */
+const canSymlinkFiles = (() => {
+  const probe = mkdtempSync(join(tmpdir(), 'repo-files-probe-'))
+  writeFileSync(join(probe, 'target.md'), 'x\n')
+  try {
+    symlinkSync(join(probe, 'target.md'), join(probe, 'link.md'))
+    return true
+  } catch {
+    // EPERM where the platform withholds the privilege; the cases below skip.
+    return false
+  } finally {
+    rmSync(probe, { recursive: true, force: true })
+  }
+})()
+
 interface Tree {
   root: string
   clean: () => void
@@ -37,17 +58,18 @@ function makeTree(): Tree {
   mkdirSync(join(root, 'a'), { recursive: true })
   writeFileSync(join(root, 'a', 'snap.md'), 'real\n')
   mkdirSync(join(root, 'd'), { recursive: true })
-  symlinkSync(join(root, 'a', 'snap.md'), join(root, 'd', 'snap.md'))
+  // The cases that dedupe a symlinked file onto its target need this link.
+  if (canSymlinkFiles) symlinkSync(join(root, 'a', 'snap.md'), join(root, 'd', 'snap.md'))
   mkdirSync(outside, { recursive: true })
   writeFileSync(join(outside, 'snap.md'), 'behind a symlinked dir\n')
-  symlinkSync(outside, join(root, 'linked-dir'))
+  symlinkSync(outside, join(root, 'linked-dir'), process.platform === 'win32' ? 'junction' : 'dir')
   mkdirSync(join(root, '.hidden'), { recursive: true })
   writeFileSync(join(root, '.hidden', 'snap.md'), 'hidden by dot\n')
   return { root, clean: () => { rmSync(parent, { recursive: true, force: true }) } }
 }
 
 describe('uniqueRepoFiles', () => {
-  it('enumerates ** matches without probing a symlinked file as a directory', () => {
+  it.skipIf(!canSymlinkFiles)('enumerates ** matches without probing a symlinked file as a directory', () => {
     const tree = makeTree()
     try {
       // Node's internal glob (from some 24.x releases) lstat-probes
@@ -63,7 +85,7 @@ describe('uniqueRepoFiles', () => {
     }
   })
 
-  it('does not follow symlinked directories under ** or wildcard-match dot names', () => {
+  it.skipIf(!canSymlinkFiles)('does not follow symlinked directories under ** or wildcard-match dot names', () => {
     const tree = makeTree()
     try {
       const files = uniqueRepoFiles(tree.root, ['**/*.md'])
@@ -100,7 +122,7 @@ describe('uniqueRepoFiles', () => {
       const root = join(parent, 'root')
       mkdirSync(join(root, 'a'), { recursive: true })
       writeFileSync(join(root, 'a', 'snap.md'), 'x\n')
-      symlinkSync(root, join(root, 'cyc'))
+      symlinkSync(root, join(root, 'cyc'), process.platform === 'win32' ? 'junction' : 'dir')
       // Each literal `cyc` segment resolves through stat and enters the
       // symlinked directory again, exactly as node glob does for a repeated
       // literal; recursion stays bounded because each literal consumes one
@@ -146,7 +168,7 @@ describe('uniqueRepoFiles', () => {
     }
   })
 
-  it('canonicalizes symlinked matches through realpath and dedupes them onto regular files', () => {
+  it.skipIf(!canSymlinkFiles)('canonicalizes symlinked matches through realpath and dedupes them onto regular files', () => {
     const tree = makeTree()
     try {
       const rootReal = realpathSync(tree.root)
@@ -162,7 +184,7 @@ describe('uniqueRepoFiles', () => {
       expect(linked[0]!.real).not.toBe(join(rootReal, 'linked-dir', 'snap.md'))
       // A symlinked root canonicalizes through its target.
       const rootLink = join(tree.root, '..', 'root-link')
-      symlinkSync(tree.root, rootLink)
+      symlinkSync(tree.root, rootLink, process.platform === 'win32' ? 'junction' : 'dir')
       expect(uniqueRepoFiles(rootLink, ['a/*.md']).map(file => file.real)).toEqual([join(rootReal, 'a', 'snap.md')])
     } finally {
       tree.clean()
@@ -188,7 +210,7 @@ describe('uniqueRepoFiles', () => {
     }
   })
 
-  it('fails loudly on a broken symlink instead of shrinking the corpus', () => {
+  it.skipIf(!canSymlinkFiles)('fails loudly on a broken symlink instead of shrinking the corpus', () => {
     const tree = makeTree()
     try {
       // A healthy tree with symlinked files must not throw.
@@ -216,7 +238,7 @@ describe('uniqueRepoFiles', () => {
       expect(() => uniqueRepoFiles(root, ['**/loop-a.md'])).toThrow()
       // A broken symlink under a literal non-final segment matches nothing,
       // again as node glob silently returns no match for it.
-      symlinkSync(join(root, 'gone-dir'), join(root, 'broken-dir'))
+      symlinkSync(join(root, 'gone-dir'), join(root, 'broken-dir'), process.platform === 'win32' ? 'junction' : 'dir')
       expect(uniqueRepoFiles(root, ['broken-dir/*.md'])).toEqual([])
     } finally {
       rmSync(parent, { recursive: true, force: true })

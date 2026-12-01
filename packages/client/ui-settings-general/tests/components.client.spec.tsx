@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { GlobalStandardProps, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { allowAllAccess, bindSnapshotSelector, RemoteError } from '@deepseek-ai/dsh-client-test-runtime'
 import type { GeneralSectionComponentProps } from '../src/client/GeneralSection.tsx'
 import { GeneralSection } from '../src/client/GeneralSection.tsx'
@@ -237,14 +237,43 @@ describe('current version', () => {
       for (const [name, value] of Object.entries(params ?? {})) text = text.replace(`{${name}}`, String(value))
       return text
     }
-    render(<CurrentVersionRow {...kit} t={translate} />)
+    render(<CurrentVersionRow {...kit} t={translate} desktop={false} checkForUpdates={() => {}}
+      useDesktopUpdate={bindSnapshotSelector(createSnapshotStore<DesktopUpdateView>({ failed: false, opening: false }))} />)
     expect(screen.getByText(expected)).toBeTruthy()
     expect(screen.queryByRole('button')).toBeNull()
   })
 
+  it('starts a manual Desktop update check from the version row', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3-rc.4')
+    const checkForUpdates = vi.fn()
+    render(<CurrentVersionRow {...kit} t={t} desktop checkForUpdates={checkForUpdates}
+      useDesktopUpdate={bindSnapshotSelector(createSnapshotStore<DesktopUpdateView>({ failed: false, opening: false }))} />)
+    fireEvent.click(screen.getByRole('button', { name: en['general.checkUpdates'] }))
+    expect(checkForUpdates).toHaveBeenCalledOnce()
+  })
+
+  it('reports the live Desktop update phase beside the action', () => {
+    vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3-rc.4')
+    const translate: PropsLocale<'settings'>['t'] = (key, params) => {
+      let text = en[key as keyof typeof en] ?? key
+      for (const [name, value] of Object.entries(params ?? {})) text = text.replaceAll(`{${name}}`, String(value))
+      return text
+    }
+    const store = createSnapshotStore<DesktopUpdateView>({ failed: false, opening: false,
+      presentation: { phase: 'downloading', version: '1.2.4', percent: 58.4 } })
+    const view = render(<CurrentVersionRow {...kit} t={translate} desktop checkForUpdates={() => {}}
+      useDesktopUpdate={bindSnapshotSelector(store)} />)
+    expect(screen.getByText('Downloading update 58%')).toBeTruthy()
+    act(() => { store.set({ failed: false, opening: false, presentation: { phase: 'ready', version: '1.2.4' } }) })
+    expect(view.container.textContent).toContain(en['desktop.update.ready'])
+    act(() => { store.set({ failed: false, opening: false, presentation: { phase: 'idle' } }) })
+    expect(view.container.textContent).not.toContain(en['desktop.update.ready'])
+  })
+
   it('omits the row when a partial build has no version metadata', () => {
     vi.stubEnv('DSH_CLIENT_VERSION', undefined)
-    const view = render(<CurrentVersionRow {...kit} t={t} />)
+    const view = render(<CurrentVersionRow {...kit} t={t} desktop={false} checkForUpdates={() => {}}
+      useDesktopUpdate={bindSnapshotSelector(createSnapshotStore<DesktopUpdateView>({ failed: false, opening: false }))} />)
     expect(view.container.textContent).toBe('')
   })
 })

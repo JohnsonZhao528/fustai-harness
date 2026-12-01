@@ -15,7 +15,7 @@ export const en = {
   platformFailed: 'Could not complete the operation. Try again.', platformRetry: 'Retry',
   loading: 'Loading…', backToHarness: 'Back to FustAI Harness',
   settings: 'Settings', contactUs: 'Feedback', menu: 'Account menu',
-  nav: 'Account', signedIn: 'Signed in to FustAI', signedOut: 'Not signed in',
+  nav: 'Account', signedIn: 'Signed in', signedOut: 'Not signed in',
   signIn: 'Sign in', signOut: 'Sign out',
   signOutUnknownDescription: 'Could not check running tasks. Signing out may interrupt tasks using this account. Sign out now?',
   signOutDescription: 'Signing out will not delete any data. You can sign in to this account again.',
@@ -32,7 +32,7 @@ export const en = {
   rootRestartTitle: 'Restart to open this account',
   rootRestartDescription: 'This account keeps its sessions, settings, and credentials in a different folder than the one this FustAI Harness process started with. Close this page and start FustAI Harness again to open the account.',
   profileUnavailable: 'Account details are not available yet.',
-  accountInfo: 'More account information', more: 'More', usage: 'View usage',
+  accountInfo: 'More account information',
   bonusNoticeTitle: 'Bonus credited',
 } as const
 /** Account locale keys. */
@@ -51,7 +51,7 @@ export const zh: Record<AccountKey, string> = {
   platformFailed: '操作未完成，请重试', platformRetry: '重试',
   loading: '加载中…', backToHarness: '返回 FustAI Harness',
   settings: '设置', contactUs: '意见反馈', menu: '账号菜单',
-  nav: '账号', signedIn: '已登录 FustAI', signedOut: '尚未登录',
+  nav: '账号', signedIn: '已登录', signedOut: '尚未登录',
   signIn: '登录', signOut: '退出登录',
   signOutUnknownDescription: '暂时无法确认任务状态。退出登录可能会中断使用此账号的任务，是否继续？',
   signOutDescription: '退出登录不会丢失任何数据，你仍可以登录此账号。',
@@ -68,6 +68,6 @@ export const zh: Record<AccountKey, string> = {
   rootRestartTitle: '需要重启以打开该账号',
   rootRestartDescription: '该账号的会话、设置与凭据保存在另一个目录，与当前 FustAI Harness 进程启动时使用的目录不同。请关闭本页面并重新启动 FustAI Harness，以打开该账号。',
   profileUnavailable: '账号资料暂不可用',
-  accountInfo: '更多账号信息', more: '更多', usage: '查询用量',
+  accountInfo: '更多账号信息',
   bonusNoticeTitle: '赠金已到账',
 }

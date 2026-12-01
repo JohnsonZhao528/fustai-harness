@@ -16,9 +16,9 @@ function view(partial: Partial<AgentPresetSectionState> = {}, startCreatorDraft?
   const developerTools = createSnapshotStore(enabled)
   const store = createSnapshotStore<AgentPresetSectionState>({ status: 'ready', error: null,
     saving: false, rows: [{ id: 'standard', isDefault: true }, { id: 'mine', name: 'Mine', isDefault: false }],
-    view: null, ...partial })
+    removable: [], notice: null, view: null, ...partial })
   const actions = { load: vi.fn(async () => {}), view: vi.fn(async () => {}), closeView: vi.fn(), makeDefault: vi.fn(async () => {}),
-    close: vi.fn() }
+    remove: vi.fn(async () => {}), close: vi.fn() }
   const props: AgentPresetSectionProps = { ...actions,
     ...(startCreatorDraft === undefined ? {} : { startCreatorDraft }),
     usePanelInfo: unusedHook, useSessions: unusedHook, useSessionStatus: unusedHook, useSessionRetainInfo: unusedHook,
@@ -299,4 +299,36 @@ it('renders descriptions and allows selection without resize observation', () =>
   expect(screen.getByText('Preset description')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: `${en.setDefault}: Mine` }))
   expect(actions.makeDefault).toHaveBeenCalledWith('mine')
+})
+it('offers deletion only on custom presets a removable bundle declares', () => {
+  view({ removable: ['standard', 'mine'], rows: [
+    { id: 'standard', isDefault: true }, { id: 'mine', name: 'Mine', isDefault: false },
+  ] })
+  expect(within(rowFor('standard')).queryByRole('button', { name: `${en.remove}: ${en.presetStandardName}` })).toBeNull()
+  const remove = within(rowFor('mine')).getByRole<HTMLButtonElement>('button', { name: `${en.remove}: Mine` })
+  expect(remove.disabled).toBe(false)
+})
+it('asks before deleting and returns focus to the card when cancelled', () => {
+  const actions = view({ removable: ['mine'] })
+  const trigger = within(rowFor('mine')).getByRole('button', { name: `${en.remove}: Mine` })
+  trigger.focus()
+  fireEvent.click(trigger)
+  const dialog = screen.getByRole('dialog', { name: en.removeConfirmTitle })
+  expect(within(dialog).getByText(en.removeConfirmDescription)).toBeTruthy()
+  fireEvent.click(within(dialog).getByRole('button', { name: en.cancel }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(actions.remove).not.toHaveBeenCalled()
+  expect(document.activeElement).toBe(trigger)
+})
+it('deletes the preset from the confirmation dialog', () => {
+  const actions = view({ removable: ['mine'] })
+  fireEvent.click(within(rowFor('mine')).getByRole('button', { name: `${en.remove}: Mine` }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: en.removeConfirm }))
+  expect(actions.remove).toHaveBeenCalledExactlyOnceWith('mine')
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+it('disables deletion and keeps a completed change notice visible while saving', () => {
+  view({ removable: ['mine'], saving: true, notice: en.removeRestartRequired })
+  expect(within(rowFor('mine')).getByRole<HTMLButtonElement>('button', { name: `${en.remove}: Mine` }).disabled).toBe(true)
+  expect(screen.getByText(en.removeRestartRequired)).toBeTruthy()
 })

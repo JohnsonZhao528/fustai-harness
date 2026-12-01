@@ -136,7 +136,10 @@ async function bench(options: {
     },
 
   }
-  const remote = new TestRemote(ctx, { settings })
+  const pluginManager = {
+    listBundles: () => Promise.resolve({ ok: true as const, value: [] }),
+  }
+  const remote = new TestRemote(ctx, { settings, pluginManager })
   // The roster and the switch are the AgentPresets Remote namespace; the
   // shared double carries no generated namespaces, so this spec stages its
   // own. Registered twice on purpose: the nested key satisfies the plugin's
@@ -341,7 +344,7 @@ describe('ui-agent-preset apply', () => {
 
   it('declares the services it uses', () => {
     expect(inject).toEqual([
-      'slots', 'sessions', 'locale', 'remote', 'remote.agentPresets', 'remote.settings', 'configForms',
+      'slots', 'sessions', 'locale', 'remote', 'remote.agentPresets', 'remote.pluginManager', 'remote.settings', 'configForms',
     ])
   })
 
@@ -424,6 +427,7 @@ describe('ui-agent-preset apply', () => {
     await setDeveloperTools(false)
     expect(section.hooks.developerTools.getSnapshot()).toBe(false)
     await section.load()
+    expect(section.hooks.agentPresetSection.getSnapshot()).toMatchObject({ status: 'ready', error: null })
     await section.makeDefault('standard')
     expect(section.hooks.agentPresetSection.getSnapshot().rows)
       .toEqual([{ id: 'standard', isDefault: true }])

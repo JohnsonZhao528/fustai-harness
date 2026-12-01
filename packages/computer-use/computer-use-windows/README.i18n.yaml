@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/computer-use/computer-use-windows/README.md
+/:
+  en: 399d80773e866952
+  zh: efb8ed25aabc9d63
+/deepseek-ai-dsh-computer-use-windows:
+  en: a7a7c79c72725100
+  zh: 3d1cbc10192c4c0c
+/deepseek-ai-dsh-computer-use-windows/summary:
+  en: 25ea09a777b1f38a
+  zh: e4131a9d7bbf4a2a
+/deepseek-ai-dsh-computer-use-windows/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-computer-use-windows/use-this-package:
+  en: 2a78338d4f46dec3
+  zh: 10758c36ccf3e875
+/deepseek-ai-dsh-computer-use-windows/use-this-package/host-requirements:
+  en: eb954e98be732923
+  zh: cbba99477dd3bdac
+/deepseek-ai-dsh-computer-use-windows/understand-the-implementation:
+  en: 51c589c0ad9a3a7c
+  zh: 8044c0133d617326
+/deepseek-ai-dsh-computer-use-windows/further-exploration:
+  en: 6e0745d947ac0470
+  zh: 3528793876fd7aca
+/deepseek-ai-dsh-computer-use-windows/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-computer-use-windows/model-experience/tools:
+  en: 72ee1234c12b966a
+  zh: e5bbfa1985c64fca
+/deepseek-ai-dsh-computer-use-windows/model-experience/tools/what-the-model-sees:
+  en: 72c5963e4f830137
+  zh: bfc9a09dad2b0018
+/deepseek-ai-dsh-computer-use-windows/model-experience/tools/token-effect:
+  en: ab92f086810afcf9
+  zh: d6a42e98c57bb534
+/deepseek-ai-dsh-computer-use-windows/model-experience/tools/kv-cache-effect:
+  en: 99545052d2bfb51b
+  zh: 08081a28ec7d9cc4
+/deepseek-ai-dsh-computer-use-windows/known-limitations-and-deferred-work:
+  en: 5c6908de29736833
+  zh: 4c827caf17be4586
+/deepseek-ai-dsh-computer-use-windows/known-limitations-and-deferred-work/dev-note:
+  en: 292428228496c2a2
+  zh: 8728534ef92a5cbc

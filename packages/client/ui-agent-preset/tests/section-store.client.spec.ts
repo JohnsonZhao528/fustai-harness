@@ -5,6 +5,14 @@ import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/cli
 import type { AgentPresetRow } from '@deepseek-ai/dsh-agent-preset-registry/types'
 import { en } from '../src/client/locales.ts'
 
+/** One loader bundle row as the plugin manager reports it. */
+interface TestBundleRow { rowId: string; moduleName: string }
+/** One installed bundle as the plugin manager reports it. */
+interface TestBundle { name: string; removable: boolean; rows: TestBundleRow[] }
+type BundleList = { ok: true; value: TestBundle[] } | { ok: false; error: { message: string } }
+type BundleRemoval = { ok: true; value: { application: 'applied' | 'restart-required' | 'overridden' | 'cancelled' | 'failed'; error?: { diagnostic: string } } }
+  | { ok: false; error: { message: string } }
+
 function fixture() {
   const form = createSnapshotStore<ConfigFormSnapshot<{ selectedDefault: string }>>({
     status: 'ready', writable: true, revision: 7, value: { selectedDefault: 'minimal' }, base: {}, user: {},
@@ -16,6 +24,9 @@ function fixture() {
     read: vi.fn(async (id: string) => ({ ok: true as const, value: { agentPreset: id, name: 'Standard', content: '- name: fs\n' } })),
   }, settings: {
     update: vi.fn(async (_ns: string, _patch: { selectedDefault: string }, _revision?: number) => ({ ok: true as const, value: {} })),
+  }, pluginManager: {
+    listBundles: vi.fn(async (): Promise<BundleList> => ({ ok: true, value: [] })),
+    removeBundle: vi.fn(async (_name: string): Promise<BundleRemoval> => ({ ok: true, value: { application: 'applied' as const } })),
   } }
   const controller = new AgentPresetSectionController({ remote, configForms: { get: () => form },
     locale: { bind: () => (key: keyof typeof en) => en[key] },
@@ -205,5 +216,100 @@ describe('Coding Tools default reconciliation', () => {
     expect(f.remote.settings.update).toHaveBeenCalledOnce()
     expect(f.state()).toMatchObject({ saving: false, error: 'Revision changed' })
     expect(f.state().rows.find(row => row.isDefault)?.id).toBe('minimal')
+  })
+})
+
+describe('deleting a custom preset', () => {
+  const presetBundle = (name: string, id: string, removable = true): TestBundle => ({
+    name, removable, rows: [{ rowId: `preset-${id}`, moduleName: '@deepseek-ai/dsh-agent-preset' }],
+  })
+
+  it('offers deletion only for presets a removable bundle declares', async () => {
+    const { controller, remote, state } = fixture()
+    remote.pluginManager.listBundles.mockResolvedValueOnce({ ok: true, value: [
+      presetBundle('my-mode', 'mine'),
+      presetBundle('locked-mode', 'locked', false),
+      { name: 'other', removable: true, rows: [
+        { rowId: 'preset-elsewhere', moduleName: '@deepseek-ai/dsh-something-else' },
+        { rowId: 'not-a-preset', moduleName: '@deepseek-ai/dsh-agent-preset' },
+      ] },
+    ] })
+    await controller.load()
+    expect(state()).toMatchObject({ status: 'ready', removable: ['mine'] })
+  })
+
+  it('keeps the roster readable when the plugin manager refuses to list bundles', async () => {
+    const { controller, remote, state } = fixture()
+    remote.pluginManager.listBundles.mockResolvedValueOnce({ ok: false, error: { message: 'unavailable' } })
+    await controller.load()
+    expect(state()).toMatchObject({ status: 'ready', error: null, removable: [] })
+  })
+
+  it('removes the bundle that declares the preset and refreshes the roster', async () => {
+    const { controller, remote, state } = fixture()
+    await controller.load()
+    remote.pluginManager.listBundles.mockResolvedValue({ ok: true, value: [presetBundle('my-mode', 'mine')] })
+    await controller.remove('mine')
+    expect(remote.pluginManager.removeBundle).toHaveBeenCalledExactlyOnceWith('my-mode')
+    expect(remote.agentPresets.list).toHaveBeenCalledTimes(2)
+    expect(remote.settings.update).not.toHaveBeenCalled()
+    expect(state()).toMatchObject({ saving: false, error: null, notice: null })
+  })
+
+  it('falls back to Standard and synchronizes a blank task when the default is deleted', async () => {
+    const { controller, remote } = fixture()
+    let deleted = false
+    remote.agentPresets.list.mockImplementation(async () => ({ ok: true, value: { presets: deleted
+      ? [{ id: 'standard', isDefault: true }]
+      : [{ id: 'standard', isDefault: false }, { id: 'mine', isDefault: true }] } }))
+    remote.pluginManager.listBundles.mockImplementation(async () => ({ ok: true, value: deleted ? [] : [presetBundle('my-mode', 'mine')] }))
+    remote.pluginManager.removeBundle.mockImplementation(async () => {
+      deleted = true
+      return { ok: true, value: { application: 'applied' } }
+    })
+    await controller.load()
+    const sync = vi.fn(async () => undefined)
+    await controller.remove('mine', sync)
+    expect(remote.settings.update).toHaveBeenCalledExactlyOnceWith('agent-preset-registry', { selectedDefault: 'standard' }, undefined)
+    expect(sync).toHaveBeenCalledExactlyOnceWith('standard')
+  })
+
+  it('reports a preset no removable bundle declares instead of removing anything', async () => {
+    const { controller, remote, state } = fixture()
+    await controller.load()
+    await controller.remove('mine')
+    expect(remote.pluginManager.removeBundle).not.toHaveBeenCalled()
+    expect(state().error).toBe(en.removeUnavailable)
+  })
+
+  it('surfaces a refused bundle list, a failed removal, and a refused removal', async () => {
+    const { controller, remote, state } = fixture()
+    await controller.load()
+    remote.pluginManager.listBundles.mockResolvedValueOnce({ ok: false, error: { message: 'no manager' } })
+    await controller.remove('mine')
+    expect(state().error).toBe('no manager')
+
+    remote.pluginManager.listBundles.mockResolvedValue({ ok: true, value: [presetBundle('my-mode', 'mine')] })
+    remote.pluginManager.removeBundle.mockResolvedValueOnce({ ok: true, value: { application: 'failed', error: { diagnostic: 'restart blocked' } } })
+    await controller.remove('mine')
+    expect(state().error).toBe('restart blocked')
+
+    remote.pluginManager.removeBundle.mockResolvedValueOnce({ ok: false, error: { message: 'locked' } })
+    await controller.remove('mine')
+    expect(state().error).toBe('locked')
+  })
+
+  it('keeps the restart notice and a preset another configuration still provides', async () => {
+    const { controller, remote, state } = fixture()
+    await controller.load()
+    remote.pluginManager.listBundles.mockResolvedValue({ ok: true, value: [presetBundle('my-mode', 'mine')] })
+    remote.pluginManager.removeBundle.mockResolvedValueOnce({ ok: true, value: { application: 'restart-required' } })
+    await controller.remove('mine')
+    expect(state()).toMatchObject({ error: null, notice: en.removeRestartRequired, saving: false })
+
+    remote.pluginManager.removeBundle.mockResolvedValueOnce({ ok: true, value: { application: 'overridden' } })
+    await controller.remove('mine')
+    expect(state().notice).toBe(en.removeOverridden)
+    expect(remote.settings.update).not.toHaveBeenCalled()
   })
 })

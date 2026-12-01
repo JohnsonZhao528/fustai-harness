@@ -9,7 +9,7 @@ kind: "package-group"
 
 ## 概述
 
-计算机操作提供方让模型观察并操作桌面。本组负责提供方的独占注册。各提供方拥有自己的操作、工具和平台要求；实验性 Cua Driver 提供方位于 experimental 组。
+计算机操作提供方让模型观察并操作桌面。本组负责提供方的独占注册。各提供方拥有自己的操作、工具和平台要求；实验性 Cua Driver 提供方位于 experimental 组。本组还发布 Windows 桌面工具包，由 `computer` 智能体预设在 Windows 上启用。
 
 ## 目录
 
@@ -27,6 +27,7 @@ kind: "package-group"
 | 包 | 职责 | ctx 键 |
 |---|---|---|
 | [`computer-use`](computer-use/README.zh.md) | 按名称独占注册提供方 | `ctx.computerUse` |
+| [`computer-use-windows`](computer-use-windows/README.zh.md) | `computer` 智能体预设使用的 Windows 桌面控制工具 | `ctx.tools` |
 
 <a id="related-documentation"></a>
 ## 相关文档

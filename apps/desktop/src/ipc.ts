@@ -39,6 +39,8 @@ export type DesktopUpdatePreparationFailureKind = 'stop-failed' | 'tasks-changed
 export interface DesktopUpdateState {
   readonly phase: 'idle' | 'checking' | 'available' | 'downloading' | 'verifying' | 'installing' | 'ready' | 'error'
   readonly version?: string
+  /** The feed marks this version as required, so the app refuses to keep running on the current one. */
+  readonly mandatory?: true
   readonly message?: string
   /** Main-owned diagnostics without subprocess output or credentials; hidden until expanded. */
   readonly technicalDetails?: string
@@ -64,6 +66,8 @@ export type DesktopUpdateFailureKind =
 export interface DesktopUpdatePresentation {
   readonly phase: DesktopUpdateState['phase']
   readonly version?: string
+  /** The release is required and cannot be postponed. */
+  readonly mandatory?: true
   readonly percent?: number
   readonly failure?: DesktopUpdateFailureKind
 }
@@ -81,7 +85,11 @@ export interface DshDesktopProductApi {
   deviceInfo(): Promise<string>
   readonly updates: {
     status(): Promise<DesktopUpdatePresentation>
-    open(): Promise<void>
+    /**
+     * Open the shell-owned update flow.
+     * @param manual - Whether a user explicitly asked to check, which adds the download confirmation.
+     */
+    open(manual?: boolean): Promise<void>
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
   }
 }

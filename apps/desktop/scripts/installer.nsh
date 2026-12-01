@@ -217,6 +217,11 @@ ManifestDPIAware true
   ${If} $2 == 1
     DetailPrint $0
   ${EndIf}
+  ; The updater handoff installs silently, where the report window is suppressed; the failure still has to
+  ; interrupt the user, otherwise a directory swap that rolled back looks like an install that never finished.
+  ${If} ${Silent}
+    MessageBox MB_OK|MB_ICONSTOP "$(INSTALLER_DIRECTORY_FAILED)$\r$\n$\r$\n$3$\r$\n$\r$\n$(INSTALLER_EXTRACT_SAVED)$\r$\n$0"
+  ${EndIf}
   Pop $6
   Pop $5
   Pop $4

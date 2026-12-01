@@ -109,6 +109,15 @@
       "path": "../../document/office-to-pdf"
     },
     {
+      "path": "../../skill/skill-market"
+    },
+    {
+      "path": "../../mcp/mcp-market"
+    },
+    {
+      "path": "../../storage/knowledge-base"
+    },
+    {
       "path": "../account-controller"
     },
     {

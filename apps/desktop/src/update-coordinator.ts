@@ -15,6 +15,7 @@ const { autoUpdater } = electronUpdater
 export class DesktopUpdateCoordinator {
   private current: DesktopUpdateState = { phase: 'idle' }
   private candidate: string | undefined
+  private candidateMandatory = false
   private downloaded = false
   private disposed = false
   private checkOperation: Promise<DesktopUpdateState> | undefined
@@ -111,12 +112,12 @@ export class DesktopUpdateCoordinator {
       this.assertLive()
       if (this.candidate === undefined) throw new Error('desktop update: no checked update is available')
       if (version !== this.candidate) throw new Error('desktop update: download confirmation is stale')
-      this.setState({ phase: 'downloading', version, percent: 0 })
+      this.setState({ phase: 'downloading', ...this.target(), percent: 0 })
       try {
         await this.updater.downloadUpdate()
         if (!this.downloaded) throw new Error('desktop update: platform preparation did not report readiness')
         this.downloadResult?.(true)
-        return this.setState({ phase: 'ready', version })
+        return this.setState({ phase: 'ready', ...this.target() })
       } catch (error) {
         this.downloaded = false
         this.downloadResult?.(false, error instanceof DesktopUpdatePreparationError ? error.kind : 'download_failed')
@@ -135,9 +136,9 @@ export class DesktopUpdateCoordinator {
     this.assertLive()
     if (!this.downloaded || this.downloadOperation !== undefined || version !== this.candidate) throw new Error('desktop update: confirmed target is not ready')
     this.installOperation ??= Promise.resolve().then(async () => {
-      this.setState({ phase: 'installing', version })
+      this.setState({ phase: 'installing', ...this.target() })
       try {
-        if (!await this.beforeRestart()) return this.setState({ phase: 'ready', version })
+        if (!await this.beforeRestart()) return this.setState({ phase: 'ready', ...this.target() })
         this.assertLive()
         this.updater.quitAndInstall(true, true)
         return this.current
@@ -180,8 +181,9 @@ export class DesktopUpdateCoordinator {
       } : {}) }
   }
 
-  private target(): { version?: string } {
-    return this.candidate === undefined ? {} : { version: this.candidate }
+  private target(): { version?: string; mandatory?: true } {
+    if (this.candidate === undefined) return {}
+    return { version: this.candidate, ...(this.candidateMandatory ? { mandatory: true } : {}) }
   }
 
   private async doCheck(): Promise<DesktopUpdateState> {
@@ -194,7 +196,10 @@ export class DesktopUpdateCoordinator {
       if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
       if (this.channel === 'latest' && version.includes('-')) throw new Error('desktop update: latest feed contains a prerelease')
       this.candidate = result.isUpdateAvailable && gt(version, this.currentVersion()) ? version : undefined
-      return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
+      // electron-updater keeps unknown feed keys, so a release may mark itself required in the same YAML.
+      const feed = result.updateInfo as UpdateInfo & { readonly mandatory?: unknown }
+      this.candidateMandatory = this.candidate !== undefined && feed.mandatory === true
+      return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', ...this.target() })
     } catch (error) {
       return this.failure(error, 'check')
     }

@@ -5,6 +5,9 @@
   flex-direction: column;
   gap: 12px;
   width: min(420px, calc(100% - 48px));
+  /* The stage centers horizontally only; without this the card stretches to the window height on Web. */
+  align-self: center;
+  margin-block: 24px;
   padding: 28px;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-xl);

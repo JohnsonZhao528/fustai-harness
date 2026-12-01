@@ -419,23 +419,11 @@ async function main(): Promise<void> {
   let pendingWelcomeNotice: WelcomeNotice | undefined
   let previousAccountStatus: string | undefined
   let rootRestartOffered = false
-  // A sign-in that selected another account's data root takes effect only in a new Host process, so
-  // this one offers the restart once per run and keeps serving its own root when declined.
-  const offerAccountRootRestart = async (): Promise<void> => {
-    const messages = locale.messages
-    const options = {
-      type: 'question',
-      buttons: [messages.accountRootRestartNow, messages.accountRootRestartLater],
-      defaultId: 0,
-      noLink: true,
-      title: messages.accountRootRestartTitle,
-      message: messages.accountRootRestartTitle,
-      detail: messages.accountRootRestartDetail,
-    } satisfies Electron.MessageBoxOptions
-    const owner = mainWindow !== undefined && !mainWindow.isDestroyed() ? mainWindow
-      : welcomeWindow !== undefined && !welcomeWindow.isDestroyed() ? welcomeWindow : undefined
-    const choice = await (owner === undefined ? dialog.showMessageBox(options) : dialog.showMessageBox(owner, options))
-    if (choice.response !== 0) return
+  // A sign-in that selected another account's data root takes effect only in a new Host process.
+  // The account is already stored at that root, so this process can neither show it as signed in
+  // nor keep serving the starting root without appearing signed out; restart immediately instead
+  // of leaving the user on the sign-in screen they just completed.
+  const restartForAccountRoot = (): void => {
     app.relaunch()
     quitWithoutConfirmation()
   }
@@ -494,7 +482,8 @@ async function main(): Promise<void> {
             focusPrimaryWindow()
           }
           if (state.status === 'credential-stored' && attempt?.phase === 'succeeded' && welcomeWindow !== undefined) void enterWorkspace({ activate: false }).catch(() => undefined)
-          if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
+          if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out'
+            && state.restartRequired !== true) {
             void readWelcomeState().then(async (value) => {
               if (needsWelcome(value) && !quitting) {
                 enteredWorkspace = false
@@ -504,9 +493,12 @@ async function main(): Promise<void> {
               return undefined
             }).catch(() => undefined)
           }
-          if (state.restartRequired === true && !rootRestartOffered) {
+          // Restart only once the handoff has removed this root's copy (the account reports
+          // `signed-out`), so no second readable grant survives the switch. Restarting on
+          // `restartRequired` alone would quit before that deletion and leave two copies.
+          if (state.restartRequired === true && state.status === 'signed-out' && !rootRestartOffered) {
             rootRestartOffered = true
-            void offerAccountRootRestart().catch(() => undefined)
+            restartForAccountRoot()
           }
           previousAccountStatus = state.status
         }, () => {
@@ -559,6 +551,12 @@ async function main(): Promise<void> {
     mandatoryUI?.sync()
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send(DESKTOP_IPC.updatesPresentation, presentDesktopUpdate(state))
+    }
+    // A release-level required update starts downloading without a separate prompt; installation
+    // still confirms once, with no way to postpone it.
+    if (state.phase === 'available' && state.mandatory === true && !quitting && !isMandatory()
+      && promptOperation === undefined && authenticationOperation === undefined) {
+      void openUpdatePrompt().catch((error: unknown) => { console.error(error) })
     }
     if (state.phase === 'error' && state.failedOperation !== 'check') {
       const restoreHost = state.failedOperation === 'install' && updateStoppedHost && !quitting
@@ -621,20 +619,34 @@ async function main(): Promise<void> {
       if (host === undefined) throw new DesktopUpdatePreparationError('tasks-unavailable', locale.messages.updateTasksUnavailable)
       const active = await host.updateTasks('inspect')
       const ready = desktopUpdateReadyConfirmation(locale.messages, updates.state.version ?? '', process.platform)
-      const confirmation: Electron.MessageBoxOptions = {
-        type: active ? 'warning' : 'info', title: locale.messages.updateTitle,
-        message: active ? locale.messages.updateActiveTasks : ready.message,
-        detail: active ? locale.messages.updateActiveTasksDetail : ready.detail,
-        buttons: active ? [locale.messages.updateStopTasks, locale.messages.updateLater] : [locale.messages.installAndRestart],
-        defaultId: 1, cancelId: 1,
-      }
+      const required = updates.state.mandatory === true
+      // A required release offers one choice only: closing the dialog has the same effect as confirming.
+      const confirmation: Electron.MessageBoxOptions = required
+        ? {
+          type: active ? 'warning' : 'info', title: locale.messages.updateMandatoryTitle,
+          message: formatDesktopMessage(locale.messages.updateMandatory, { version: updates.state.version ?? '' }),
+          detail: active ? locale.messages.updateMandatoryActiveDetail : locale.messages.updateMandatoryDetail,
+          buttons: [active ? locale.messages.updateStopTasks : locale.messages.installAndRestart],
+          defaultId: 0, cancelId: 0,
+        }
+        : {
+          type: active ? 'warning' : 'info', title: locale.messages.updateTitle,
+          message: active ? locale.messages.updateActiveTasks : ready.message,
+          detail: active ? locale.messages.updateActiveTasksDetail : ready.detail,
+          buttons: active ? [locale.messages.updateStopTasks, locale.messages.updateLater] : [locale.messages.installAndRestart],
+          defaultId: 1, cancelId: 1,
+        }
       if (isMandatory()) {
         if (!await mandatoryUI?.confirm(updates.state.version ?? '', active)) return false
       } else {
         const parent = currentDialogWindow()
-        if (parent === undefined) return false
-        const result = await updateDialog.show(parent, confirmation)
-        if (result.response !== 0 || isMandatory()) return false
+        // A required release proceeds without a parent window: the user has no postponement to accept.
+        if (parent === undefined) {
+          if (!required) return false
+        } else {
+          const result = await updateDialog.show(parent, confirmation)
+          if (result.response !== 0 || isMandatory()) return false
+        }
       }
       // The update lock rejects new HTTP requests, including analytics intake.
       await track('desktop_upgrade_install_restart_click', {})
@@ -677,7 +689,7 @@ async function main(): Promise<void> {
     // Only a completed user-driven download opens this prompt; cancelling installation does not reopen it.
     // A confirmation on a hidden window would go unseen, so it waits for the next show; the mandatory
     // flow keeps its own taskbar and Dock attention instead.
-    if (!isMandatory()) await windowShown()
+    if (!isMandatory() && !updates.state.mandatory) await windowShown()
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- A quit can begin while the show is awaited.
     if (quitting) return state
     return updates.install(version)
@@ -817,9 +829,9 @@ async function main(): Promise<void> {
       if (width < 960) window.setSize(960, height)
     }
   })
-  ipcMain.handle(DESKTOP_IPC.updatesOpen, async (event) => {
+  ipcMain.handle(DESKTOP_IPC.updatesOpen, async (event, manual: unknown) => {
     assertProductSender(event)
-    await openUpdatePrompt()
+    await openUpdatePrompt(manual === true)
   })
 
   /** Localized in-progress copy for a busy update phase; undefined for phases that surface their own dialog. */
@@ -896,7 +908,8 @@ async function main(): Promise<void> {
           await showBusyUpdateNotice(state)
           return
         }
-        if (manual) {
+        // A required release skips the download prompt: the install step owns the only confirmation.
+        if (manual && updates.state.mandatory !== true) {
           const result = await ordinaryMessageBox({ title: locale.messages.updateCheckTitle,
             message: formatDesktopMessage(locale.messages.updateAvailable, { version: state.version ?? '' }),
             detail: locale.messages.updateDetail,

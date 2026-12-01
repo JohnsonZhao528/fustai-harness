@@ -35,14 +35,14 @@ describe('theme bootstrap row', () => {
     expect(head).toMatchObject({ kind: 'style' })
     expect(body).toMatchObject({ kind: 'script', placement: 'body' })
     if (head?.kind !== 'style') throw new Error('theme head bootstrap row is not a style')
-    expect(head.text).toBe(':root{color-scheme:dark}body{background-color:#121310;--dsh-boot-bg:#121310}')
+    expect(head.text).toBe(':root{color-scheme:dark}body{background-color:#151517;--dsh-boot-bg:#151517}')
     expect(document.body.hasAttribute(DARK_ATTRIBUTE)).toBe(false)
     expect(document.body.hasAttribute(SKIN_ATTRIBUTE)).toBe(false)
     if (body?.kind !== 'script') throw new Error('theme body bootstrap row is not a script')
     runInNewContext(body.text, { document, matchMedia: globalThis.matchMedia })
     expect(document.documentElement.dataset.dsThemeSource).toBe('dark')
     expect(document.body.hasAttribute(DARK_ATTRIBUTE)).toBe(true)
-    expect(document.body.getAttribute(SKIN_ATTRIBUTE)).toBe('a')
+    expect(document.body.getAttribute(SKIN_ATTRIBUTE)).toBe('default')
   })
 
   it('lets durable light override a dark OS and clears stale dark state', () => {
@@ -50,7 +50,7 @@ describe('theme bootstrap row', () => {
     mockSystemDark(true)
     const [head] = bootThemeInjections('light')
     if (head?.kind !== 'style') throw new Error('theme head bootstrap row is not a style')
-    expect(head.text).toBe(':root{color-scheme:light}body{background-color:#f5f3ed;--dsh-boot-bg:#f5f3ed}')
+    expect(head.text).toBe(':root{color-scheme:light}body{background-color:#ffffff;--dsh-boot-bg:#ffffff}')
     executeBootstrap('light')
     expect(document.body.hasAttribute(DARK_ATTRIBUTE)).toBe(false)
   })
@@ -69,8 +69,8 @@ describe('theme bootstrap row', () => {
     const [head] = bootThemeInjections('system')
     if (head?.kind !== 'style') throw new Error('theme head bootstrap row is not a style')
     expect(head.text).toBe(
-      ':root{color-scheme:light}body{background-color:#f5f3ed;--dsh-boot-bg:#f5f3ed}'
-      + '@media(prefers-color-scheme:dark){:root{color-scheme:dark}body{background-color:#121310;--dsh-boot-bg:#121310}}',
+      ':root{color-scheme:light}body{background-color:#ffffff;--dsh-boot-bg:#ffffff}'
+      + '@media(prefers-color-scheme:dark){:root{color-scheme:dark}body{background-color:#151517;--dsh-boot-bg:#151517}}',
     )
   })
 
@@ -78,7 +78,7 @@ describe('theme bootstrap row', () => {
     mockSystemDark(true)
     const [head, body] = bootThemeInjections('system', 'b')
     if (head?.kind !== 'style') throw new Error('theme head bootstrap row is not a style')
-    expect(head.text).toContain('background-color:#f7f7f5')
+    expect(head.text).toContain('background-color:#e8ecf0')
     expect(head.text).toContain('background-color:#0b0b0c')
     if (body?.kind !== 'script') throw new Error('theme body bootstrap row is not a script')
     runInNewContext(body.text, { document, matchMedia: globalThis.matchMedia })

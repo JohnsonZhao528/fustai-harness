@@ -5,8 +5,8 @@ import { AccountUnauthorizedError, PlatformAuthError, requestAccount, requestBon
 
 const user = z.object({
   id: z.string().nullish(),
-  email: z.string(), mobile: z.string().optional(), mobile_number: z.string().optional(),
-  id_profile: z.object({ name: z.string().nullable(), picture: z.string().nullish() }).nullish(),
+  email: z.string().nullish(), mobile: z.string().nullish(), mobile_number: z.string().nullish(),
+  id_profile: z.object({ name: z.string().nullish(), picture: z.string().nullish() }).nullish(),
 })
 // balance and amount arrive as strings that Platform's Web client passes to big.js, whose decimal
 // grammar also accepts an omitted integer or fraction part and a decimal exponent (0E-16, 1e+3).

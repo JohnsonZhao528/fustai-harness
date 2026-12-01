@@ -51,7 +51,7 @@ function fixture(channel: 'nightly' | 'latest' = 'nightly', version = '1.1.0-alp
   const events = new EventEmitter()
   const checkForUpdates = vi.fn(async () => ({
     isUpdateAvailable: true,
-    updateInfo: { version: '1.1.0-rc.2' },
+    updateInfo: { version: '1.1.0-rc.2' } as { version: string; mandatory?: unknown },
   }))
   const downloadUpdate = vi.fn(async () => {
     events.emit('download-progress', { percent: 58 })
@@ -148,6 +148,26 @@ describe('desktop update coordinator', () => {
       autoDownload: false, autoInstallOnAppQuit: false, channel: 'nightly',
       allowPrerelease: true, allowDowngrade: false,
     })
+  })
+
+  it('carries a required release flag from the feed through download and readiness', async () => {
+    const f = fixture()
+    f.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true, updateInfo: { version: '1.1.0-rc.2', mandatory: true },
+    })
+    expect(await f.coordinator.check()).toEqual({ phase: 'available', version: '1.1.0-rc.2', mandatory: true })
+    await f.coordinator.download('1.1.0-rc.2')
+    expect(f.coordinator.state).toEqual({ phase: 'ready', version: '1.1.0-rc.2', mandatory: true })
+    await f.coordinator.install('1.1.0-rc.2')
+    expect(f.quitAndInstall).toHaveBeenCalledWith(true, true)
+  })
+
+  it('ignores a feed flag that is not the boolean true', async () => {
+    const f = fixture()
+    f.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true, updateInfo: { version: '1.1.0-rc.2', mandatory: 'yes' },
+    })
+    expect(await f.coordinator.check()).toEqual({ phase: 'available', version: '1.1.0-rc.2' })
   })
 
   it('joins checks and downloads without retargeting a prepared release', async () => {

@@ -225,6 +225,9 @@ describe('client bundle purity gate', () => {
     expect(resolveId('@deepseek-ai/dsh-plugin-manager/registry')).toBeNull()
     expect(() => resolveId('@deepseek-ai/dsh-plugin-manager')).toThrow(/purity/)
     expect(() => resolveId('@deepseek-ai/dsh-plugin-manager/registry/internal')).toThrow(/purity/)
+    expect(resolveId('@deepseek-ai/dsh-knowledge-base/categories')).toBeNull()
+    expect(() => resolveId('@deepseek-ai/dsh-knowledge-base')).toThrow(/purity/)
+    expect(() => resolveId('@deepseek-ai/dsh-knowledge-base/categories/internal')).toThrow(/purity/)
   })
 
   it('admits only the pure spill notice entry, not its Host policy', () => {

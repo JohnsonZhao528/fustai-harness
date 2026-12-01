@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/ui-skill-market/README.md
+/:
+  en: 72161d9d84ea985f
+  zh: fc0d3eb68f6dab65
+/deepseek-ai-dsh-client-ui-skill-market:
+  en: d837fafa56a55fb9
+  zh: c88be0f765c6967c
+/deepseek-ai-dsh-client-ui-skill-market/summary:
+  en: 8ab14e74d485469f
+  zh: 27b2a46fc9cce332
+/deepseek-ai-dsh-client-ui-skill-market/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 82bbd1ae631975a1
+/deepseek-ai-dsh-client-ui-skill-market/use-this-package:
+  en: 15f1ba9e582c29b3
+  zh: ccf2bae161118706
+/deepseek-ai-dsh-client-ui-skill-market/understand-the-implementation:
+  en: da378865d23861f0
+  zh: 3adb81fbb838c13f
+/deepseek-ai-dsh-client-ui-skill-market/further-exploration:
+  en: 3b93e2367cd559fa
+  zh: 524c527b0504fdca
+/deepseek-ai-dsh-client-ui-skill-market/model-experience:
+  en: 4267e33718d81535
+  zh: 3391cd5c965d9849
+/deepseek-ai-dsh-client-ui-skill-market/model-experience/kv-cache-effect:
+  en: ca75c51c89c2c9b0
+  zh: f57cc48a1b5cbfa9
+/deepseek-ai-dsh-client-ui-skill-market/known-limitations-and-deferred-work:
+  en: e7ab531247e37b3c
+  zh: 4574cff6dc1a0591
+/deepseek-ai-dsh-client-ui-skill-market/known-limitations-and-deferred-work/dev-note:
+  en: a1ad2aa473a838fa
+  zh: 96bee8988c05505e

@@ -55,6 +55,10 @@ describe('concrete terminology policy', () => {
   it('excludes vendored sources and frozen Agent Notes', () => {
     expect(findConcreteTermViolations(`vendor/example/${blockedTerm}.ts`, blockedTerm)).toEqual([])
     expect(findConcreteTermViolations(
+      'apps/desktop/vendor/example/package.json',
+      `"${blockedTerm}": true`,
+    )).toEqual([])
+    expect(findConcreteTermViolations(
       `.agents/notes/archived/process/${blockedTerm}.md`,
       blockedTerm,
     )).toEqual([])

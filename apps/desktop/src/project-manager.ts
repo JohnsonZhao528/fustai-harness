@@ -26,7 +26,6 @@ import {
 import type { DesktopPaths } from './paths.ts'
 import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
-import { seedProviderRoutes } from './provider-seed.ts'
 import {
   initProfile, PROFILE_TEMPLATES, readProfileManifest, removeLinkProjections, sanitizeProfile, writeProfileBundles,
   type ProfileTemplate,
@@ -60,7 +59,7 @@ function workspaceFile(overrides: Readonly<Record<string, string>> = {}): string
   const coreBuildKey = coreBuildSpec === undefined
     ? CORE_BUILD_PACKAGE
     : `${CORE_BUILD_PACKAGE}@${coreBuildSpec.replace('file:./', 'file:')}`
-  return `packages:\n  - .\n\n${overrideSection}${WORKSPACE_SETTINGS}allowBuilds:\n  node-pty: true\n  koffi: true\n  fs-ext: true\n  ${JSON.stringify(coreBuildKey)}: true\n  '@google/genai': false\n  protobufjs: false\n  node-addon-require-builtin: false\n`
+  return `packages:\n  - .\n\n${overrideSection}${WORKSPACE_SETTINGS}allowBuilds:\n  node-pty: true\n  koffi: true\n  fs-ext: true\n  ${JSON.stringify(coreBuildKey)}: true\n  # The local ONNX embedding runtime copies its platform-specific ONNX binary during install.\n  onnxruntime-node: true\n  # Image preprocessing pulled in by @huggingface/transformers; the text-only embedding provider never calls it.\n  sharp: false\n  '@google/genai': false\n  protobufjs: false\n  node-addon-require-builtin: false\n`
 }
 
 function migrateProfileSettings(projectDir: string): void {
@@ -102,7 +101,6 @@ export class DesktopProjectManager {
       migrateProfileSettings(this.paths.profile)
       materializeBundledPlugins(this.runtime.dsh, this.paths.profile)
       createPluginProfile(this.paths.profile)
-      seedProviderRoutes(this.paths.profile)
       removeLinkProjections(this.paths.profile)
     })
   }

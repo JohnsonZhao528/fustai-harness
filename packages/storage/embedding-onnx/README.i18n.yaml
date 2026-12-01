@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/storage/embedding-onnx/README.md
+/:
+  en: 4701d43675eba47d
+  zh: a60e786658fbd250
+/deepseek-ai-dsh-embedding-onnx:
+  en: 96ce8c65903ea462
+  zh: cc0514a514c45e69
+/deepseek-ai-dsh-embedding-onnx/summary:
+  en: 01eaa2a570dae7af
+  zh: 0cc21189d4b4a414
+/deepseek-ai-dsh-embedding-onnx/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-embedding-onnx/use-this-package:
+  en: 3498e3ec5c1ef84c
+  zh: 0491bbe57bf1e7ca
+/deepseek-ai-dsh-embedding-onnx/understand-the-implementation:
+  en: 9f0680bcb72bc773
+  zh: 24bf26f2b57ee5bd
+/deepseek-ai-dsh-embedding-onnx/further-exploration:
+  en: 856b25afb7fbb6d4
+  zh: 6ab9302b1af99e6b
+/deepseek-ai-dsh-embedding-onnx/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-embedding-onnx/model-experience/local-embedding-inference:
+  en: 03f94a3bbe6ee0e0
+  zh: 399f17ab1104865b
+/deepseek-ai-dsh-embedding-onnx/model-experience/local-embedding-inference/what-the-model-sees:
+  en: b34c41c5babaf165
+  zh: c20ee099faa98050
+/deepseek-ai-dsh-embedding-onnx/model-experience/local-embedding-inference/token-effect:
+  en: b28975e120ef3f0e
+  zh: 45538b10248e737a
+/deepseek-ai-dsh-embedding-onnx/model-experience/local-embedding-inference/kv-cache-effect:
+  en: 9fc21b7400e048a4
+  zh: c2893a830995f516
+/deepseek-ai-dsh-embedding-onnx/known-limitations-and-deferred-work:
+  en: 02fa7ccdbed888e3
+  zh: e2e89b5455d9339b
+/deepseek-ai-dsh-embedding-onnx/known-limitations-and-deferred-work/dev-note:
+  en: b98408b7e0ed08bb
+  zh: 6b868802e888b0a5

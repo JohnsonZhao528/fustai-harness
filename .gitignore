@@ -26,6 +26,7 @@ tmp/
 .claude/launch.json
 .claude/settings.json
 .vscode/
+.trae/
 .DS_Store
 交付/
 _tmp/

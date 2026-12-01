@@ -26,9 +26,18 @@
 
 .EXAMPLE
   powershell -File scripts\release\publish.ps1 -Version 0.2.1-alpha.4
+
+.EXAMPLE
+  powershell -File scripts\release\publish.ps1 -Version 0.2.1-alpha.4.20261121.1 -Mandatory
+
+.PARAMETER Mandatory
+  Marks this release as required. The flag is written into the published
+  nightly.yml as `mandatory: true`; clients that see it download and install
+  without offering "later", and any other value clears the flag.
 #>
 param(
-  [Parameter(Mandatory)][string]$Version
+  [Parameter(Mandatory)][string]$Version,
+  [switch]$Mandatory
 )
 $ErrorActionPreference = 'Stop'
 
@@ -54,6 +63,16 @@ if ($ymlText -notmatch "(?m)^version:\s*$([regex]::Escape($Version))\s*$") {
 if ($ymlText -notlike "*$ExeName*") { throw "nightly.yml does not reference $ExeName" }
 Write-Host "local OK: $ExeName ($localSize bytes)"
 
+# 1b) Release-level required flag lives in the feed: electron-updater keeps
+#     unknown YAML keys and Desktop reads `mandatory: true` from the same file.
+$publishText = [regex]::Replace($ymlText, '(?m)^mandatory:.*\r?\n?', '')
+if ($Mandatory) {
+  $publishText = $publishText.TrimEnd("`r", "`n") + "`nmandatory: true`n"
+}
+$ymlPublish = Join-Path $env:TEMP "fustai-nightly-$Version.yml"
+[System.IO.File]::WriteAllText($ymlPublish, ($publishText -replace "`r`n", "`n"))
+Write-Host ("mandatory: {0}" -f $(if ($Mandatory) { 'yes' } else { 'no' }))
+
 # 2) Disk guard before any upload (plan S12.7: abort at >85% usage).
 $usageLine = ssh -i $Key -o BatchMode=yes $SshTarget 'df --output=pcent / | tail -1 | tr -dc 0-9'
 if (-not $usageLine) { throw 'could not read remote disk usage' }
@@ -67,7 +86,8 @@ Write-Host "remote disk OK: ${usage}%"
 $blockmap = Join-Path $SrcDir "$ExeName.blockmap"
 ssh -i $Key -o BatchMode=yes $SshTarget "rm -f /tmp/$ExeName /tmp/$YmlName-$Version /tmp/$ExeName.blockmap"
 scp -i $Key -o BatchMode=yes $exe "${SshTarget}:/tmp/$ExeName"
-scp -i $Key -o BatchMode=yes $yml "${SshTarget}:/tmp/$YmlName-$Version"
+scp -i $Key -o BatchMode=yes $ymlPublish "${SshTarget}:/tmp/$YmlName-$Version"
+Remove-Item $ymlPublish
 if (Test-Path $blockmap) { scp -i $Key -o BatchMode=yes $blockmap "${SshTarget}:/tmp/$ExeName.blockmap" }
 
 # 4) Remote atomic placement: byte check -> exe first, yml last (a client
@@ -126,6 +146,8 @@ try {
   # The feed serves application/octet-stream, so Invoke-WebRequest returns raw bytes.
   if ($gotYml -is [byte[]]) { $gotYml = [System.Text.Encoding]::UTF8.GetString($gotYml) }
   if ($gotYml -notlike "*$Version*") { throw 'remote nightly.yml does not carry the published version' }
+  if ($Mandatory -and $gotYml -notmatch '(?m)^mandatory:\s*true\s*$') { throw 'remote nightly.yml lost the mandatory flag' }
+  if (-not $Mandatory -and $gotYml -match '(?m)^mandatory:\s*true\s*$') { throw 'remote nightly.yml still marks the release required' }
   Write-Host "OK: $FeedUrl/$ExeName ($localSize bytes) published and reachable from this machine"
 } catch {
   Write-Warning "local verification deferred (DNS propagation or transient): $($_.Exception.Message); server-side check already returned 200"

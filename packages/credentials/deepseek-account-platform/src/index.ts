@@ -2,10 +2,14 @@
 import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+// Activates the connection/request event the channel mirror refreshes on.
+import type {} from '@deepseek-ai/dsh-client-connection'
 import { arch, platform, release } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promises as streamPromises } from 'node:stream'
 import { Context, Service } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-llm'
+import type { SettingsForms } from '@deepseek-ai/dsh-settings'
 import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { DeepSeekAccount, installAccountTaskCancellation, mergePlatformCookies, platformClientHeaders, platformWireLocale, type AccountBonusBatch, type AccountBonusOrderId, type AccountClientMetadata, type AccountDetails, type AccountUserId, type AccountView, type PlatformSession, type SignInAttemptId, type SignInAttemptView } from '@deepseek-ai/dsh-deepseek-account'
@@ -15,10 +19,16 @@ import { ACCOUNT_UID_PATTERN, accountDataRoot, DSH_ACCOUNTS_DIR_NAME, dshBaseHom
 import { CREDENTIALS_FILENAME, storeCredentialRecord } from '@deepseek-ai/dsh-credentials-local'
 import { profile, readAccountDetail, readUnnotifiedBonuses, sendBonusNotified } from './details.ts'
 import { revokeAccount, type LogoutRetryPolicy } from './logout.ts'
-import { AccountUnauthorizedError, AccountNotFoundError, PlatformAuthError, platformHeaders, platformOrigin, browserUrl, requestPlatform, initialization, exchange, loginOrigin, modelKey, requestModelKey, requestSharedCredentials, uploadSharedCredentials } from './protocol.ts'
+import { AccountUnauthorizedError, AccountNotFoundError, PlatformAuthError, platformHeaders, platformOrigin, browserUrl, requestPlatform, initialization, exchange, loginOrigin, modelChannel, modelKey, modelChannelList, requestModelChannels, uploadModelChannels, requestModelKey, requestSharedCredentials, uploadSharedCredentials, type ModelChannel } from './protocol.ts'
+import { syncAccountModelRoute, type AccountModelRouteHost, type AccountModelRouteSpec } from './model-route.ts'
+import { channelDelta, readLocalChannels, writeAccountChannels } from './channel-sync.ts'
 
 const KEY = credentialKey('deepseek-account-platform', 'default')
 const DEVICE = credentialKey('deepseek-account-platform', 'device')
+/** Account channel list this device synchronized last; an empty payload means none yet. */
+const CHANNEL_SNAPSHOT = credentialKey('deepseek-account-platform', 'channel-snapshot')
+/** Stored form of {@link CHANNEL_SNAPSHOT}. */
+const channelSnapshot = z.array(modelChannel)
 /**
  * Stored platform session. Version 2 records the account id the Platform
  * returned, which is the id the grant is filed under in the account's own data
@@ -30,6 +40,28 @@ const grant = z.discriminatedUnion('version', [
   z.object({ version: z.literal(2), token: z.string().min(1), issuer: z.url(), uid: z.string().regex(ACCOUNT_UID_PATTERN) }),
 ])
 const device = z.object({ id: z.uuid() })
+
+/** Local provider route mirrored from the account's inference endpoint. */
+export interface ModelRouteTarget {
+  /** Route key to create when no existing route already serves the endpoint. */
+  provider?: string
+  /** Display name for a route this module creates; empty uses the endpoint host. */
+  displayName?: string
+  /** Wire protocol the endpoint speaks. */
+  api?: string
+  /** Credential reference the route resolves its key from; empty reuses modelKeyRef. */
+  apiKeyEnv?: string
+  /** Settings entry whose provider routes are written; the `llm-pi-ai` entry id. */
+  settingsNs?: string
+  /** Settings entry holding the default model selection. */
+  defaultModelNs?: string
+}
+
+/** Account-wide model channel mirroring. */
+export interface ModelChannelSyncTarget {
+  /** Settings entry whose provider routes are read and written; the `llm-pi-ai` entry id. */
+  settingsNs?: string
+}
 
 /** Deployment-specific platform and request deadlines. */
 export interface Config {
@@ -45,6 +77,10 @@ export interface Config {
   modelKeyRef?: string
   /** Endpoint stored with the shared key; empty reuses inferenceOrigin. */
   sharedBaseUrl?: string
+  /** Mirror the account endpoint into a local provider route so every signed-in device lists the same models. */
+  modelRoute?: ModelRouteTarget | null
+  /** Mirror this device's provider routes through the account center; null leaves local routes alone. */
+  channelSync?: ModelChannelSyncTarget | null
   /** Allow HTTP only on loopback for the development Mock. */
   allowLoopbackHttp?: boolean
   /** Map authorization and completion pages to platformOrigin for private development proxies. */
@@ -72,6 +108,19 @@ export const Config = Schema.object({
   inferenceOrigin: Schema.string().default('https://api.deepseek.com'),
   modelKeyRef: Schema.string().default('DEEPSEEK_API_KEY'),
   sharedBaseUrl: Schema.string().default(''),
+  modelRoute: Schema.union([Schema.const(null), Schema.object({
+    provider: Schema.string().default('account'),
+    displayName: Schema.string().default(''),
+    api: Schema.string().default('openai-completions'),
+    apiKeyEnv: Schema.string().default(''),
+    settingsNs: Schema.string().default('llm-pi-ai'),
+    defaultModelNs: Schema.string().default('agent-default-model'),
+  })]).default(null),
+  channelSync: Schema.union([Schema.const(null), Schema.object({
+    settingsNs: Schema.string().default('llm-pi-ai'),
+    pollIntervalMs: Schema.number().min(10_000).max(3_600_000).default(600_000),
+    deviceRefreshMs: Schema.number().min(0).max(600_000).default(15_000),
+  })]).default({ settingsNs: 'llm-pi-ai', pollIntervalMs: 600_000, deviceRefreshMs: 15_000 }),
   allowLoopbackHttp: Schema.boolean().default(false),
   rewriteBrowserOrigin: Schema.boolean().default(false),
   requestHeaders: Schema.dict(Schema.string().role('secret')).default({}),
@@ -99,6 +148,9 @@ interface Attempt {
   /** Grant filed in another document; its local copy goes once begin() has confirmed the commit. */
   grantHandoff?: boolean
 }
+
+/** A mirrored route target without the endpoint and key that each synchronization supplies. */
+type ResolvedModelRoute = Omit<AccountModelRouteSpec, 'baseURL' | 'apiKey'>
 
 /** The platform implementation owns login state and its opaque stored grant. */
 export class PlatformAccount extends DeepSeekAccount {
@@ -135,6 +187,22 @@ export class PlatformAccount extends DeepSeekAccount {
   private sharedModelKey: string | undefined
   /** In-flight shared-credential reads and uploads, awaited on dispose. */
   private readonly keyShares = new Set<Promise<void>>()
+  /** Local provider route mirrored from the account endpoint, or null to leave local routes alone. */
+  private readonly modelRoute: ResolvedModelRoute | null
+  /** Endpoint the account reported for its inference key; the configured shared endpoint until then. */
+  private accountBaseURL: string
+  /** Services a route synchronization needs, present only while llm and settings are mounted. */
+  private routeHost: AccountModelRouteHost | undefined
+  /** Serialized route synchronizations; dispose awaits the last one. */
+  private modelRouteSyncs: Promise<void> = Promise.resolve()
+  /** Settings forms the channel mirror reads and writes, or null when mirroring is disabled. */
+  private readonly channelSync: { settingsNs: string; pollIntervalMs: number; deviceRefreshMs: number } | null
+  /** Services a channel synchronization needs, present only while settings is mounted. */
+  private channelHost: SettingsForms | undefined
+  /** Serialized channel synchronizations; dispose awaits the last one. */
+  private channelSyncs: Promise<void> = Promise.resolve()
+  /** Last device-triggered channel refresh, so one reconnect does not sync per request. */
+  private deviceChannelRefreshAt = 0
   /**
    * Data root this process stores to, captured before any sign-in can rewrite the account pointer.
    * Session, settings, and credential providers resolve the same root at startup, so the pointer
@@ -165,6 +233,22 @@ export class PlatformAccount extends DeepSeekAccount {
       ? this.inferenceOrigin
       : `${sharedUrl.origin}${sharedUrl.pathname.replace(/\/+$/, '')}`
     this.modelKeyRef = credentialRef(resolved.modelKeyRef)
+    this.accountBaseURL = this.sharedBaseUrl
+    const route = resolved.modelRoute ?? null
+    this.modelRoute = route === null ? null : {
+      settingsNs: route.settingsNs,
+      defaultModelNs: route.defaultModelNs,
+      provider: route.provider,
+      displayName: route.displayName,
+      api: route.api,
+      apiKeyEnv: route.apiKeyEnv === '' ? resolved.modelKeyRef : route.apiKeyEnv,
+    }
+    const channels = resolved.channelSync ?? null
+    this.channelSync = channels === null ? null : {
+      settingsNs: channels.settingsNs,
+      pollIntervalMs: channels.pollIntervalMs,
+      deviceRefreshMs: channels.deviceRefreshMs,
+    }
     this.rewriteBrowserOrigin = resolved.rewriteBrowserOrigin
     this.platform = resolved.desktopPlatform
     this.requestHeaders = platformHeaders(resolved.requestHeaders)
@@ -198,7 +282,47 @@ export class PlatformAccount extends DeepSeekAccount {
       // A locally entered model key is shared with the account, so the phone and the
       // next desktop sign-in load the same credential. The newest entry wins.
       this.uploadLocalModelKey()
+      this.queueModelRouteSync()
     })
+    // The mirrored route needs both an llm host to interrogate the endpoint and the
+    // settings forms that own the route list; either may be absent in a minimal profile.
+    const routeTarget = this.modelRoute
+    if (routeTarget !== null) {
+      ctx.inject(['llm', 'settings'], (scope) => {
+        this.routeHost = {
+          discover: request => scope.llm.discoverModels(routeTarget.settingsNs, request),
+          settings: scope.settings,
+        }
+        scope.effect(() => () => { this.routeHost = undefined })
+        this.queueModelRouteSync()
+      })
+    }
+    const channelTarget = this.channelSync
+    if (channelTarget !== null) {
+      // Channel mirroring owns only the settings route list; the llm host is not involved.
+      ctx.inject(['settings'], (scope) => {
+        this.channelHost = scope.settings
+        scope.effect(() => () => { this.channelHost = undefined })
+        this.queueChannelSync()
+        // Another device's route reaches this one within one poll interval; a route edited
+        // here still synchronizes as soon as its settings document settles.
+        scope.effect(() => {
+          const timer = setInterval(() => { this.queueChannelSync() }, channelTarget.pollIntervalMs)
+          timer.unref()
+          return () => { clearInterval(timer) }
+        })
+      })
+      // A route edited on this device reaches the account as soon as its settings document settles.
+      ctx.on('settings/document-updated', (ns) => {
+        if (ns === channelTarget.settingsNs) this.queueChannelSync()
+      })
+      // A device that reaches this host sees the account's latest routes immediately instead of
+      // waiting for the next poll; requests within one throttle window share a single refresh.
+      ctx.on('connection/request', (_request, _response, next) => {
+        this.refreshChannelsForDevice()
+        return next()
+      })
+    }
     ctx.effect(() => async () => {
       this.closed = true
       this.logoutLifetime.abort()
@@ -211,6 +335,8 @@ export class PlatformAccount extends DeepSeekAccount {
       await this.removing
       await this.modelKeyDelivery
       await Promise.all(this.keyShares)
+      await this.modelRouteSyncs
+      await this.channelSyncs
       await Promise.all(this.revocations)
       this.changed()
     }, 'account: active attempt lifetime')
@@ -233,6 +359,7 @@ export class PlatformAccount extends DeepSeekAccount {
       return
     }
     // An interrupted sign-in can leave a grant without its key; the grant re-issues one off the critical path.
+    this.queueChannelSync()
     if (await this.ctx.credentials.resolve(this.modelKeyRef) === undefined) {
       this.modelKeyDelivery ??= this.deliverModelKeyOrReport(parsed.data.token, {})
     } else {
@@ -404,6 +531,7 @@ export class PlatformAccount extends DeepSeekAccount {
       const current = grant.parse(record.payload)
       if (current.token !== token || current.issuer !== this.origin) return this.getState()
       await this.ctx.credentials.deleteRecord(KEY)
+      await this.ctx.credentials.deleteRecord(CHANNEL_SNAPSHOT)
       await this.ctx.credentials.unset(this.modelKeyRef)
       this.clearActiveAccount()
       this.ctx.emit('deepseek-account/session-expired')
@@ -550,6 +678,8 @@ export class PlatformAccount extends DeepSeekAccount {
         if (!parsed.success) throw new PlatformAuthError('storage')
         if (parsed.data.issuer !== this.origin) throw new PlatformAuthError('protocol')
         await this.ctx.credentials.deleteRecord(KEY)
+        // A snapshot left by this account would make the next sign-in delete that account's routes.
+        await this.ctx.credentials.deleteRecord(CHANNEL_SNAPSHOT)
         await this.ctx.credentials.unset(this.modelKeyRef)
         this.clearActiveAccount()
         this.revoke(parsed.data.token, platformClientHeaders(this.platform, client))
@@ -708,6 +838,8 @@ export class PlatformAccount extends DeepSeekAccount {
    */
   private async deliverModelKeyOrReport(token: string, headers: Record<string, string>): Promise<void> {
     if (this.closed) return
+    // Signing in republishes this device's routes even when key delivery fails.
+    this.queueChannelSync()
     try {
       const response = modelKey.safeParse(await requestModelKey(this.origin, token,
         AbortSignal.timeout(this.requestTimeout), { ...this.requestHeaders, ...headers }))
@@ -718,7 +850,9 @@ export class PlatformAccount extends DeepSeekAccount {
       }
       // Mark before the write: the reference-updated listener must not upload this key back.
       this.sharedModelKey = response.data.api_key
+      this.recordAccountBaseURL(response.data.base_url)
       await this.ctx.credentials.set(this.modelKeyRef, response.data.api_key)
+      this.queueModelRouteSync()
     } catch (error) {
       console.error('[deepseek-account] model key delivery failed', {
         reason: error instanceof Error ? error.name : 'unknown',
@@ -747,7 +881,12 @@ export class PlatformAccount extends DeepSeekAccount {
         }
         // Mark before the write: the reference-updated listener must not upload this key back.
         this.sharedModelKey = remote.data.api_key
-        if ((await this.ctx.credentials.resolve(this.modelKeyRef))?.value === remote.data.api_key) return
+        this.recordAccountBaseURL(remote.data.base_url)
+        if ((await this.ctx.credentials.resolve(this.modelKeyRef))?.value === remote.data.api_key) {
+          // An unchanged key emits no reference update, so mirror the endpoint directly.
+          this.queueModelRouteSync()
+          return
+        }
         await this.ctx.credentials.set(this.modelKeyRef, remote.data.api_key)
       } catch (error) {
         if (!(error instanceof AccountNotFoundError)) throw error
@@ -756,11 +895,122 @@ export class PlatformAccount extends DeepSeekAccount {
         await uploadSharedCredentials(this.origin, token, local, this.sharedBaseUrl,
           AbortSignal.timeout(this.requestTimeout), this.requestHeaders)
         this.sharedModelKey = local
+        this.queueModelRouteSync()
       }
     })().catch((error: unknown) => {
       console.error('[deepseek-account] model key sharing failed', { reason: error instanceof Error ? error.name : 'unknown' })
     })
     this.trackKeyShare(share)
+  }
+
+  /**
+   * Remember the endpoint the account reports for its inference key, normalized
+   * the same way as the configured shared endpoint.
+   * @param value - endpoint the account center issued the key for.
+   */
+  private recordAccountBaseURL(value: string): void {
+    const url = new URL(value)
+    this.accountBaseURL = `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+  }
+
+  /**
+   * Mirror the account endpoint into the local route list. Synchronizations run
+   * in arrival order, so a second sign-in cannot interleave its writes with the
+   * first, and a failure is reported without stopping later ones.
+   */
+  private queueModelRouteSync(): void {
+    const target = this.modelRoute
+    if (target === null || this.closed) return
+    this.modelRouteSyncs = this.modelRouteSyncs.then(async () => {
+      const host = this.routeHost
+      if (host === undefined || this.closed || this.accountBaseURL === '') return
+      const key = (await this.ctx.credentials.resolve(this.modelKeyRef))?.value
+      if (key === undefined) return
+      await syncAccountModelRoute(host, { ...target, baseURL: this.accountBaseURL, apiKey: key })
+    }).catch((error: unknown) => {
+      console.error('[deepseek-account] model route sync failed', { reason: error instanceof Error ? error.name : 'unknown' })
+    })
+  }
+
+  /**
+   * Refresh channels when a device starts using this host, at most once per
+   * `deviceRefreshMs`; a reconnecting phone therefore sees the account's latest
+   * routes without waiting for the poll interval.
+   */
+  private refreshChannelsForDevice(): void {
+    const target = this.channelSync
+    if (target === null) return
+    const now = Date.now()
+    if (now - this.deviceChannelRefreshAt < target.deviceRefreshMs) return
+    this.deviceChannelRefreshAt = now
+    this.queueChannelSync()
+  }
+
+  /**
+   * Mirror this device's provider routes through the account center: publish the
+   * routes that differ from the last synchronized account list, delete the
+   * endpoints this device removed, then adopt every route the account collected
+   * from its devices. Synchronizations run in arrival order, so a settings edit
+   * cannot interleave its writes with a running sync, and a failure is reported
+   * without stopping later ones.
+   */
+  private queueChannelSync(): void {
+    const target = this.channelSync
+    if (target === null || this.closed) return
+    this.channelSyncs = this.channelSyncs.then(async () => {
+      const host = this.channelHost
+      if (host === undefined || this.closed) return
+      const lifetime = this.detailsLifetime
+      const stored = await this.readCurrentGrant(lifetime)
+      if (stored === null) return
+      const secret = async (ref: string): Promise<string | undefined> => {
+        try {
+          return (await this.ctx.credentials.resolve(credentialRef(ref)))?.value
+        } catch {
+          // A route may name a secret this device never stored; its channel uploads without one.
+          return undefined
+        }
+      }
+      const local = await readLocalChannels(host, target.settingsNs, secret)
+      const previous = await this.readChannelSnapshot()
+      const delta = channelDelta(local, previous)
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(this.requestTimeout)])
+      const payload = delta.channels.length === 0 && delta.deleted.length === 0
+        ? await requestModelChannels(this.origin, stored.token, signal, this.requestHeaders)
+        : await uploadModelChannels(this.origin, stored.token, delta.channels, delta.deleted, signal, this.requestHeaders)
+      const channels = modelChannelList.safeParse(payload)
+      // An earlier boot guard narrows `this.closed`; re-read it lazily so a grant cleared while the request ran is still observed.
+      const isClosed = (): boolean => this.closed
+      // A grant cleared while the request ran must not leave another account's routes on this device.
+      if (!channels.success || isClosed() || lifetime.signal.aborted) return
+      await writeAccountChannels(host, target.settingsNs, channels.data.channels, previous, secret,
+        async (ref, value) => {
+          await this.ctx.credentials.set(credentialRef(ref), value)
+        })
+      await this.storeChannelSnapshot(previous, channels.data.channels)
+    }).catch((error: unknown) => {
+      console.error('[deepseek-account] model channel sync failed', { reason: error instanceof Error ? error.name : 'unknown' })
+    })
+  }
+
+  /** @returns The account channel list this device synchronized last; empty before its first sync. */
+  private async readChannelSnapshot(): Promise<ModelChannel[]> {
+    const record = await this.ctx.credentials.readRecord(CHANNEL_SNAPSHOT)
+    if (record === undefined || record.kind !== 'grant') return []
+    const parsed = channelSnapshot.safeParse(record.payload)
+    return parsed.success ? parsed.data : []
+  }
+
+  /**
+   * Keep the list a deleted route is detected against. The account list becomes
+   * the snapshot only after it has been written locally, so a failed adoption
+   * still measures the next upload against what the account last reported.
+   * @param previous - snapshot the synchronization read.
+   * @param channels - account list that synchronization returned.
+   */
+  private async storeChannelSnapshot(previous: readonly ModelChannel[], channels: readonly ModelChannel[]): Promise<void> {
+    if (JSON.stringify(previous) === JSON.stringify(channels)) return
+    await this.ctx.credentials.modifyRecord(CHANNEL_SNAPSHOT, () => Promise.resolve({ kind: 'grant', payload: channels }))
   }
 
   /** Upload a locally entered key; the key that just arrived from the account is not sent back. */
@@ -812,7 +1062,7 @@ export class PlatformAccount extends DeepSeekAccount {
         kind: 'grant', payload: { version: 2, token, issuer: this.origin, uid },
       })
     }
-    await writeAccountPointer(base, next)
+    writeAccountPointer(base, next)
     if (target === runtime) {
       await this.deliverModelKeyOrReport(token, headers)
       return false

@@ -259,12 +259,15 @@ Fetches, validates, and caches configured market indexes; annotates entries with
 
 /**
  * Return one page of the plugins of a configured index that match a query. Concurrent reads of a URL share one
- * fetch; a successful document is reused for `cacheTtlMs` unless `refresh` is set. Matching and ordering read only
- * the document; installation status and compatibility are computed for the returned page on every call.
+ * fetch; a successful document is reused for `cacheTtlMs` unless `refresh` is set. A format-2 index loads only the
+ * pages the query needs: index-order paging reads the pages covering the requested window, while text, filters, and
+ * other orders read every page first. Matching and ordering read only the loaded plugins; installation status and
+ * compatibility are computed for the returned page on every call.
  * @param url - a configured index URL.
  * @param query - text, filters, order, page, and whether to bypass the cached document.
  * @returns the index header, the page's plugins with each plugin's default version and installation status and each
- *   version's compatibility and install arguments, the number of matches, and the next page's offset.
+ *   version's compatibility and install arguments, the number of matching plugins loaded so far, whether every
+ *   plugin is loaded, and the next page's offset.
  * @throws {RemoteError} `plugin-market/invalid-query`, `plugin-market/unknown-index`, `plugin-market/invalid-index-url`,
  *   `plugin-market/fetch-failed`, or `plugin-market/invalid-index`.
  */
@@ -449,16 +452,17 @@ Source: [`packages/boot/plugin-market/src/types.ts`](../../packages/boot/plugin-
 
 #### `plugin-market/fetch-response` — waterfall
 
-The response for one index document read. Calling `next()` performs the default `fetch`; a listener that answers for a URL itself must return a response for exactly that document and leave `next()` uncalled. A deployment that reaches the configured URL through a mirror answers here instead of configuring the mirror as a second index source.
+The response for one index document read: the root document of a configured URL, or one of the pages a format-2 header lists. Calling `next()` performs the default `fetch`; a listener that answers for a URL itself must return a response for exactly that document and leave `next()` uncalled. A deployment that reaches the configured URL through a mirror answers here instead of configuring the mirror as a second index source.
 
 ```ts cordis-catalog
 /**
- * The response for one index document read. Calling `next()` performs the
- * default `fetch`; a listener that answers for a URL itself must return a
+ * The response for one index document read: the root document of a configured
+ * URL, or one of the pages a format-2 header lists. Calling `next()` performs
+ * the default `fetch`; a listener that answers for a URL itself must return a
  * response for exactly that document and leave `next()` uncalled. A
  * deployment that reaches the configured URL through a mirror answers here
  * instead of configuring the mirror as a second index source.
- * @param url - the configured index URL being read.
+ * @param url - the index or page URL being read.
  * @param init - the request the default fetch sends, including the abort signal and deadline.
  * @mode waterfall
  */

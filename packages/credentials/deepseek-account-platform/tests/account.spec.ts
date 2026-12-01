@@ -12,7 +12,9 @@ import type { AccountClientMetadata } from '@deepseek-ai/dsh-deepseek-account'
 import { CREDENTIALS_FILENAME, LocalCredentialProvider, storeCredentialRecord } from '@deepseek-ai/dsh-credentials-local'
 import { accountDataRoot, DSH_HOME_ENV, readAccountPointer, writeAccountPointer } from '@deepseek-ai/dsh-home-paths'
 import { credentialKey, credentialRef } from '@deepseek-ai/dsh-credentials'
-import { Config, PlatformAccount } from '../src/index.ts'
+import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
+import type { SettingsDescriptor, SettingsNamespace, SettingsPathOp } from '@deepseek-ai/dsh-settings'
+import { Config, PlatformAccount, type ModelRouteTarget } from '../src/index.ts'
 import { browserUrl, platformHeaders, platformOrigin, loginOrigin } from '../src/protocol.ts'
 
 const cleanups: Array<() => Promise<unknown>> = []
@@ -25,7 +27,7 @@ afterEach(async () => {
 const clientMetadata = (locale = 'en'): AccountClientMetadata => ({ version: '1.2.3', locale, timezoneOffsetSeconds: 28_800 })
 
 async function fixture(
-  contact: { email: string; mobile?: string; mobile_number?: string; id?: string | null } = {
+  contact: { email: string | null; mobile?: string; mobile_number?: string; id?: string | null } = {
     email: 't***@example.invalid', mobile: '138****5678',
   },
   requestHeaders: Record<string, string> = {},
@@ -39,6 +41,7 @@ async function fixture(
   seedDocument?: (paths: { home: string; baseHome: string; origin: string }) => Promise<void>,
   initialShared?: { api_key: string; base_url: string },
   sharedBaseUrl = '',
+  modelRoute?: ModelRouteTarget,
 ) {
   const home = await mkdtemp(join(tmpdir(), 'dsh-account-'))
   cleanups.push(() => rm(home, { recursive: true, force: true }))
@@ -49,7 +52,7 @@ async function fixture(
   const previousHome = process.env[DSH_HOME_ENV]
   process.env[DSH_HOME_ENV] = baseHome
   cleanups.push(async () => {
-    if (previousHome === undefined) delete process.env[DSH_HOME_ENV]
+    if (previousHome === undefined) Reflect.deleteProperty(process.env, DSH_HOME_ENV)
     else process.env[DSH_HOME_ENV] = previousHome
   })
   let init: Record<string, string> = {}
@@ -200,6 +203,7 @@ async function fixture(
   await beforeAccount?.(ctx, origin)
   const provider = ctx.plugin(PlatformAccount, {
     platformOrigin: origin, inferenceOrigin, embeddedPageDist, desktopPlatform, sharedBaseUrl,
+    ...(modelRoute === undefined ? {} : { modelRoute }),
     allowLoopbackHttp: true, requestHeaders, accountRequestHeaders,
     rewriteBrowserOrigin, logoutRetryDelayMs: 1, balanceTimeoutMs,
   })
@@ -237,6 +241,34 @@ async function fixture(
     sharedReads: () => sharedReads, sharedWrites,
     fail: (value: number) => { businessCode = value },
     init: () => init, count: () => count, callback: (state = init.state) => `${init.redirect_uri}?code=test&state=${state}` }
+}
+
+interface MountedModelRoute {
+  discover: ReturnType<typeof vi.fn>
+  updates: Array<{ ns: string; patch: Record<string, unknown> }>
+  mutations: Array<{ ns: string; ops: readonly SettingsPathOp[]; revision: number | undefined }>
+}
+
+/** Provides the llm and settings services route synchronization consumes and records its writes. */
+function mountModelRoute(
+  ctx: Context,
+  options: { models?: readonly LlmDiscoveredModel[]; discover?: () => Promise<readonly LlmDiscoveredModel[]> } = {},
+): MountedModelRoute {
+  const discovered = options.models ?? [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }, { id: 'deepseek-reasoner' }]
+  const descriptors: SettingsDescriptor[] = [
+    { ns: 'llm-pi-ai' as SettingsNamespace, autoGenerate: true, schema: {}, value: { providers: {} }, revision: 0, applies: 'live' },
+    { ns: 'agent-default-model' as SettingsNamespace, autoGenerate: true, schema: {}, value: { provider: '', model: '' }, revision: 3, applies: 'live' },
+  ]
+  const updates: MountedModelRoute['updates'] = []
+  const mutations: MountedModelRoute['mutations'] = []
+  const discover = vi.fn(options.discover ?? (async () => discovered))
+  ctx.provide('llm', { discoverModels: discover } as never)
+  ctx.provide('settings', {
+    describe: () => descriptors,
+    update: async (ns: string, patch: object) => { updates.push({ ns, patch: patch as Record<string, unknown> }) },
+    mutate: async (ns: string, ops: readonly SettingsPathOp[], revision?: number) => { mutations.push({ ns, ops, revision }) },
+  } as never)
+  return { discover, updates, mutations }
 }
 
 it.each([
@@ -553,6 +585,14 @@ it.each([
   await storeAccount(f)
   expect((await readDetails(f.account))?.profile).toEqual({
     status: 'ready', value: { id: 'test-user', name: 'Test Account', avatarUrl: null, contact: expected },
+  })
+})
+
+it('reads the profile of an account registered with a phone number only', async () => {
+  const f = await fixture({ email: null, mobile: '138****5678' })
+  await storeAccount(f)
+  expect((await readDetails(f.account))?.profile).toEqual({
+    status: 'ready', value: { id: 'test-user', name: 'Test Account', avatarUrl: null, contact: '138****5678' },
   })
 })
 
@@ -1851,7 +1891,7 @@ it('keeps a boot grant whose account owns this data root and re-issues the missi
   const modelKey = credentialRef('DEEPSEEK_API_KEY')
   const f = await fixture(undefined, {}, false, {}, undefined, undefined, undefined, undefined, undefined,
     async ({ home, baseHome, origin }) => {
-      await writeAccountPointer(baseHome, { activeUid: 'test-user', firstOwnerUid: 'test-user' })
+      writeAccountPointer(baseHome, { activeUid: 'test-user', firstOwnerUid: 'test-user' })
       await storeCredentialRecord(join(home, 'credentials.yaml'), GRANT_KEY, {
         kind: 'grant', payload: { version: 2, token: 'owned-token', issuer: origin, uid: 'test-user' },
       })
@@ -1959,7 +1999,7 @@ it('keeps a boot grant whose account is the active owner of a per-account data r
   const modelKey = credentialRef('DEEPSEEK_API_KEY')
   const f = await fixture(undefined, {}, false, {}, undefined, undefined, undefined, undefined, undefined,
     async ({ home, baseHome, origin }) => {
-      await writeAccountPointer(baseHome, { activeUid: 'test-user', firstOwnerUid: 'alice' })
+      writeAccountPointer(baseHome, { activeUid: 'test-user', firstOwnerUid: 'alice' })
       await storeCredentialRecord(join(home, 'credentials.yaml'), GRANT_KEY, {
         kind: 'grant', payload: { version: 2, token: 'root-token', issuer: origin, uid: 'test-user' },
       })
@@ -1975,7 +2015,7 @@ it('skips the boot model key re-issue when the key is already configured', async
   const f = await fixture(undefined, {}, false, {}, undefined, async (ctx) => {
     await ctx.credentials.set(modelKey, 'sk-existing')
   }, undefined, undefined, undefined, async ({ home, baseHome, origin }) => {
-    await writeAccountPointer(baseHome, { activeUid: 'test-user', firstOwnerUid: 'test-user' })
+    writeAccountPointer(baseHome, { activeUid: 'test-user', firstOwnerUid: 'test-user' })
     await storeCredentialRecord(join(home, 'credentials.yaml'), GRANT_KEY, {
       kind: 'grant', payload: { version: 2, token: 'owned-token', issuer: origin, uid: 'test-user' },
     })
@@ -1984,4 +2024,123 @@ it('skips the boot model key re-issue when the key is already configured', async
   expect((await f.account.getState()).status).toBe('credential-stored')
   expect(f.modelKeyCount()).toBe(0)
   expect((await f.ctx.credentials.resolve(modelKey))?.value).toBe('sk-existing')
+})
+
+it('mirrors the signed-in account endpoint into the local model route', async () => {
+  let mounted: MountedModelRoute | undefined
+  const f = await fixture(undefined, {}, false, {}, undefined, async (ctx) => {
+    mounted = mountModelRoute(ctx)
+  }, undefined, undefined, undefined, undefined, undefined, undefined, { provider: 'account' })
+  f.exchangeResponse(exchangeUser('test-user'))
+  await signInFull(f)
+  await expect.poll(() => mounted!.updates.length).toBeGreaterThan(0)
+  expect(mounted!.updates[0]).toMatchObject({
+    ns: 'llm-pi-ai',
+    patch: { providers: { account: {
+      apiKeyEnv: 'DEEPSEEK_API_KEY',
+      displayName: 'api.deepseek.com',
+      api: 'openai-completions',
+      baseURL: 'https://api.deepseek.com',
+      models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }, { id: 'deepseek-reasoner' }],
+    } } },
+  })
+  await expect.poll(() => mounted!.mutations.length).toBeGreaterThan(0)
+})
+
+it('mirrors the route with the configured provider and credential reference', async () => {
+  let mounted: MountedModelRoute | undefined
+  const f = await fixture(undefined, {}, false, {}, undefined, async (ctx) => {
+    mounted = mountModelRoute(ctx)
+  }, undefined, undefined, undefined, undefined, undefined, undefined,
+  { provider: 'gateway', displayName: 'Gateway', apiKeyEnv: 'GATEWAY_KEY' })
+  f.exchangeResponse(exchangeUser('test-user'))
+  await signInFull(f)
+  await expect.poll(() => mounted!.updates.length).toBeGreaterThan(0)
+  expect(mounted!.updates[0]!.patch).toMatchObject({
+    providers: { gateway: { apiKeyEnv: 'GATEWAY_KEY', displayName: 'Gateway' } },
+  })
+})
+
+it('mirrors the endpoint when the shared key is already aligned', async () => {
+  let mounted: MountedModelRoute | undefined
+  await fixture(undefined, {}, false, {}, undefined, async (ctx, issuer) => {
+    mounted = mountModelRoute(ctx)
+    await ctx.credentials.modifyRecord(GRANT_KEY, () => Promise.resolve({
+      kind: 'grant', payload: { version: 1, issuer, token: 'dsh_mock_test' },
+    }))
+    await ctx.credentials.set(credentialRef('DEEPSEEK_API_KEY'), 'sk-account-key')
+  }, undefined, undefined, undefined, undefined,
+  { api_key: 'sk-account-key', base_url: 'https://api.deepseek.com/v1' }, undefined, { provider: 'account' })
+  await expect.poll(() => mounted!.updates.some(
+    call => JSON.stringify(call.patch).includes('https://api.deepseek.com/v1'))).toBe(true)
+})
+
+it('mirrors the endpoint after uploading the local key to an account without one', async () => {
+  let mounted: MountedModelRoute | undefined
+  const f = await fixture(undefined, {}, false, {}, undefined, async (ctx, issuer) => {
+    mounted = mountModelRoute(ctx)
+    await ctx.credentials.modifyRecord(GRANT_KEY, () => Promise.resolve({
+      kind: 'grant', payload: { version: 1, issuer, token: 'dsh_mock_test' },
+    }))
+    await ctx.credentials.set(credentialRef('DEEPSEEK_API_KEY'), 'sk-desktop-key')
+  }, undefined, undefined, undefined, undefined, undefined, undefined, { provider: 'account' })
+  await expect.poll(() => f.sharedWrites.length).toBe(1)
+  await expect.poll(() => mounted!.updates.length).toBeGreaterThan(0)
+  expect(mounted!.updates[0]!.patch).toMatchObject({ providers: { account: { apiKeyEnv: 'DEEPSEEK_API_KEY' } } })
+})
+
+it('reports a failed route synchronization without failing sign-in', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    let mounted: MountedModelRoute | undefined
+    const f = await fixture(undefined, {}, false, {}, undefined, async (ctx) => {
+      mounted = mountModelRoute(ctx, { discover: async () => { throw new Error('gateway down') } })
+    }, undefined, undefined, undefined, undefined, undefined, undefined, { provider: 'account' })
+    f.exchangeResponse(exchangeUser('test-user'))
+    await signInFull(f)
+    expect((await f.account.getState()).status).toBe('credential-stored')
+    await expect.poll(() => errors.mock.calls.some(([message]) => String(message).includes('model route sync failed'))).toBe(true)
+    expect(mounted!.updates).toEqual([])
+  } finally {
+    errors.mockRestore()
+  }
+})
+
+it('waits for a pending route synchronization before finishing disposal', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  let mounted: MountedModelRoute | undefined
+  const f = await fixture(undefined, {}, false, {}, undefined, async (ctx) => {
+    mounted = mountModelRoute(ctx, { discover: async () => { await gate; return [{ id: 'deepseek-chat' }] } })
+  }, undefined, undefined, undefined, undefined, undefined, undefined, { provider: 'account' })
+  f.exchangeResponse(exchangeUser('test-user'))
+  await signInFull(f)
+  await expect.poll(() => mounted!.discover.mock.calls.length).toBeGreaterThan(0)
+  let disposed = false
+  const disposal = f.dispose()
+  void disposal.then(() => { disposed = true })
+  await Promise.resolve()
+  expect(disposed).toBe(false)
+  release()
+  await disposal
+  expect(mounted!.updates.length).toBeGreaterThan(0)
+})
+
+it('leaves local routes alone when the model route is off', async () => {
+  let mounted: MountedModelRoute | undefined
+  const f = await fixture(undefined, {}, false, {}, undefined, async (ctx) => {
+    mounted = mountModelRoute(ctx)
+  })
+  f.exchangeResponse(exchangeUser('test-user'))
+  await signInFull(f)
+  expect(mounted!.discover).not.toHaveBeenCalled()
+  expect(mounted!.updates).toEqual([])
+})
+
+it('skips mirroring when the llm and settings services are not mounted', async () => {
+  const f = await fixture(undefined, {}, false, {}, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, { provider: 'account' })
+  f.exchangeResponse(exchangeUser('test-user'))
+  await signInFull(f)
+  expect((await f.account.getState()).status).toBe('credential-stored')
 })

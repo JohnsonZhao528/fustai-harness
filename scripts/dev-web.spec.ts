@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -188,7 +188,11 @@ it('rebuilds a client-plugin bundle after its source changes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-dev-web-watch-'))
   let bundles: TsdownBundle[] = []
   try {
-    await symlink(join(import.meta.dirname, '..', 'node_modules'), join(root, 'node_modules'), 'dir')
+    await symlink(
+      join(import.meta.dirname, '..', 'node_modules'),
+      join(root, 'node_modules'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    )
     await writeFile(join(root, 'package.json'), JSON.stringify({ name: '@dsh-test/dev-web-watch', private: true, type: 'module' }))
     await writeFile(join(root, 'tsdown.config.ts'), `
 import { defineConfig } from 'tsdown'
@@ -215,6 +219,9 @@ export default defineConfig({
     }).toBe(true)
   } finally {
     for (const bundle of bundles) await bundle[Symbol.asyncDispose]()
+    // Remove the link first: recursive removal may otherwise descend through a
+    // Windows junction into the repository's own node_modules.
+    await unlink(join(root, 'node_modules'))
     await rm(root, { recursive: true, force: true })
   }
 }, 20_000)

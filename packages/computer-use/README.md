@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Computer-use providers let models observe and operate a desktop. This group owns exclusive provider registration. Each provider owns its operations, tools, and platform requirements; the experimental Cua Driver providers live in the experimental group.
+Computer-use providers let models observe and operate a desktop. This group owns exclusive provider registration. Each provider owns its operations, tools, and platform requirements; the experimental Cua Driver providers live in the experimental group. The group also ships the Windows desktop tool bundle that the `computer` agent preset enables on Windows.
 
 ## Table of Contents
 
@@ -27,6 +27,7 @@ Choose one provider and mount the shared registration service.
 | Package | Role | ctx key |
 |---|---|---|
 | [`computer-use`](computer-use/README.md) | Exclusive named provider registration | `ctx.computerUse` |
+| [`computer-use-windows`](computer-use-windows/README.md) | Windows desktop control tools for the `computer` agent preset | `ctx.tools` |
 
 <a id="related-documentation"></a>
 ## Related documentation
