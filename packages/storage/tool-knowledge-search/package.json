@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-tool-knowledge-search",
   "description": "Model-facing knowledge_search tool over the cross-project knowledge base",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "publishConfig": {
     "access": "public"
   },

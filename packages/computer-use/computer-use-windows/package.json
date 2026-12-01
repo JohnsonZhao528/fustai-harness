@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-computer-use-windows",
   "description": "Windows desktop control tools for the computer agent preset, driven by a bundled PowerShell engine",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "publishConfig": {
     "access": "public"
   },

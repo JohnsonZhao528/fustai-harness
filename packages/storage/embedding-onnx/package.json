@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-embedding-onnx",
   "description": "Local ONNX text embedding provider (ctx.embedding) via @huggingface/transformers and onnxruntime-node",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "publishConfig": {
     "access": "public"
   },

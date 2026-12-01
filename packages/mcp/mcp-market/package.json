@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-mcp-market",
   "description": "MCP server market: index sources, installed server records, and runtime mounting",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "publishConfig": {
     "access": "public"
   },
