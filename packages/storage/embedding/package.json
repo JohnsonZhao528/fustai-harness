@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-embedding",
   "description": "Text embedding Service Definition (ctx.embedding): model identity, batch requests, and readiness states",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "publishConfig": {
     "access": "public"
   },

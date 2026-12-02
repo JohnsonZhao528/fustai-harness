@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-knowledge-base",
   "description": "Durable built-in knowledge base entries behind the Web Knowledge page",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "publishConfig": {
     "access": "public"
   },

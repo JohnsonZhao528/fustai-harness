@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-skill-market",
   "description": "Skill market index reader and installer for the Web Skills page",
-  "version": "0.2.7",
+  "version": "0.3.0",
   "publishConfig": {
     "access": "public"
   },
