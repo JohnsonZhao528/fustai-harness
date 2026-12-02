@@ -146,15 +146,17 @@
     - id: mcp-market
       name: '@deepseek-ai/dsh-mcp-market'
 
-    # Built-in knowledge base: durable notes behind the Knowledge page. Configure
-    # `provider` and `model` together to enable model-organized importing.
+    # Built-in knowledge base: durable notes behind the Knowledge page. Capture and
+    # organization run on the model this profile already selects by default, so the
+    # row never names a provider route a deployment has not mounted.
     - id: knowledge-base
       name: '@deepseek-ai/dsh-knowledge-base'
+      inject: [agentDefaultModel]
       config:
-        provider: account
-        model: deepseek-flash
+        provider: !!js ctx.agentDefaultModel.currentSelection().provider
+        model: !!js ctx.agentDefaultModel.currentSelection().model
         maxInputBytes: 24000
-        maxOutputTokens: 1024
+        maxOutputTokens: 4096
         timeoutMs: 60000
         maxReclassifyPerPass: 50
 
