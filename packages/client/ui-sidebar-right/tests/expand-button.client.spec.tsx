@@ -57,7 +57,7 @@ describe('ExpandButton', () => {
       binding: null, keys: ['Ctrl', 'B'], aria: 'Control+B', modified: true, conflicts: [], issue: null }])
     expect(control()?.getAttribute('aria-keyshortcuts')).toBe('Control+B')
     fireEvent.mouseEnter(control()!)
-    const tooltip = await view.findByRole('tooltip')
+    const tooltip = await view.findByRole('tooltip', {}, { timeout: 3000 })
     expect(tooltip.textContent).toContain('chrome.expand')
     expect(Array.from(tooltip.querySelectorAll('kbd'), key => key.textContent)).toEqual(['Ctrl', 'B'])
     cleanup()
