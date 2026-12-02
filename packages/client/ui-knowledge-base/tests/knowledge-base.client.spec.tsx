@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { allowAllAccess, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
@@ -168,9 +168,67 @@ describe('knowledge base scope chips', () => {
     expect(within(list).queryByText('Beta')).toBeNull()
   })
 
-  it('omits project chips when no workspace is known', () => {
+  it('lists a project chip for every scope an entry names, even with no registered workspace', () => {
     renderPage(undefined, [])
-    expect(within(scopeGroup()).getAllByRole('button')).toHaveLength(2)
+    const group = scopeGroup()
+    expect(within(group).getAllByRole('button')).toHaveLength(5)
+    expect(within(group).getByRole('button', {
+      name: interpolate(en['scope.project'], { name: 'ws-gone' }),
+    })).toBeTruthy()
+  })
+
+  it('names an unregistered project scope after the directory that produced it', () => {
+    const view: KnowledgeView = {
+      status: 'ready',
+      busy: false,
+      data: {
+        ...SNAPSHOT,
+        entries: [
+          entry('one', 'One', {
+            scope: { kind: 'project', workspaceId: WorkspaceId('D:\\work\\notes') },
+            projectId: 'D:\\work\\notes',
+          }),
+        ],
+      },
+    }
+    renderPage(view, [])
+    const group = scopeGroup()
+    expect(within(group).getByRole('button', {
+      name: interpolate(en['scope.project'], { name: 'notes' }),
+    })).toBeTruthy()
+  })
+
+  it('keeps registered scopes first and orders the rest by entry count', () => {
+    const gone = WorkspaceId('ws-gone')
+    const other = WorkspaceId('ws-other')
+    const view: KnowledgeView = {
+      status: 'ready',
+      busy: false,
+      data: {
+        ...SNAPSHOT,
+        entries: [
+          entry('gone-1', 'Gone one', { scope: { kind: 'project', workspaceId: gone } }),
+          entry('gone-1b', 'Gone one again', { scope: { kind: 'project', workspaceId: gone } }),
+          entry('gone-2', 'Gone two', { scope: { kind: 'project', workspaceId: gone }, projectId: 'D:\\work\\notes' }),
+          entry('other-1', 'Other', { scope: { kind: 'project', workspaceId: other } }),
+          entry('alpha-1', 'Alpha project', {
+            scope: { kind: 'project', workspaceId: WorkspaceId('ws-alpha') },
+          }),
+        ],
+      },
+    }
+    renderPage(view)
+    const group = scopeGroup()
+    // The later entry names the scope by its directory, replacing the bare id.
+    expect(within(group).getByRole('button', {
+      name: interpolate(en['scope.project'], { name: 'notes' }),
+    })).toBeTruthy()
+    expect(within(group).getByRole('button', {
+      name: interpolate(en['scope.project'], { name: 'ws-other' }),
+    })).toBeTruthy()
+    expect(within(group).getByRole('button', {
+      name: interpolate(en['scope.project'], { name: 'Alpha' }),
+    })).toBeTruthy()
   })
 
   it('restores every scope through the all chip', () => {
@@ -225,6 +283,21 @@ describe('knowledge base form scope', () => {
     expect(props.onCreate).toHaveBeenCalledWith(expect.objectContaining({
       title: 'Note', scope: { kind: 'user' },
     }))
+  })
+
+  it('offers a registered workspace that has no entries yet', () => {
+    const empty: WorkspacesSnapshot['items'][number] = {
+      workspaceId: WorkspaceId('ws-empty'),
+      path: 'D:\\empty',
+      title: 'Empty',
+      sessionIds: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    renderPage(undefined, [...WORKSPACES.items, empty])
+    fireEvent.click(screen.getByRole('button', { name: en['new.action'] }))
+    const select = screen.getByLabelText(en['form.scope.label']) as HTMLSelectElement
+    expect(within(select).getByRole('option', { name: 'Empty' })).toBeTruthy()
   })
 
   it('passes a picked project scope to create', async () => {
@@ -337,14 +410,14 @@ describe('knowledge base notices', () => {
         action: 'organized',
         organized: {
           scanned: 5, imported: 2, entriesCreated: 3, skipped: [], deferred: 1,
-          reclassified: 1, categorized: 3,
+          reclassified: 1, consolidated: 2, categorized: 3,
           tagsNormalized: 1, duplicatesRemoved: 2, degraded: 4, redacted: 0, organizedAt: 1,
         },
       },
     })
     expect(screen.getByText(interpolate(en['notice.organized'], {
-      scanned: 5, imported: 2, entriesCreated: 3, deferred: 1, reclassified: 1, categorized: 3,
-      tagsNormalized: 1, duplicatesRemoved: 2, degraded: 4,
+      scanned: 5, imported: 2, entriesCreated: 3, deferred: 1, reclassified: 1, consolidated: 2,
+      categorized: 3, tagsNormalized: 1, duplicatesRemoved: 2, degraded: 4,
     }))).toBeTruthy()
   })
 
@@ -374,11 +447,11 @@ describe('knowledge base notices', () => {
         kind: 'success',
         action: 'organized',
         organized: {
-          scanned: 5, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, categorized: 0,
+          scanned: 5, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, consolidated: 0, categorized: 0,
           tagsNormalized: 0, duplicatesRemoved: 0, degraded: 0, redacted: 0, organizedAt: 1,
           skipped: [
-            { sessionId: 's1', title: 'Old chat', reason: 'capture failed 3 times' },
-            { sessionId: 's2', title: '', reason: 'holds no user text' },
+            { sessionId: 's1', title: 'Old chat', code: 'failed-too-often', reason: 'capture failed 3 times' },
+            { sessionId: 's2', title: '', code: 'no-user-text', reason: 'holds no user text' },
           ],
         },
       },
@@ -386,8 +459,32 @@ describe('knowledge base notices', () => {
     const list = screen.getByRole('list', { name: en['skipped.label'] })
     expect(within(list).getByText('Old chat')).toBeTruthy()
     expect(within(list).getByText('capture failed 3 times')).toBeTruthy()
+    // A conversation with no user text can never be captured, so it is not listed.
+    expect(within(list).queryByText(en['skipped.untitled'])).toBeNull()
+    expect(within(list).queryByText('holds no user text')).toBeNull()
+    expect(within(list).getAllByRole('button', { name: en['skipped.action'] })).toHaveLength(1)
+  })
+
+  it('shows the untitled placeholder for a retryable conversation without a title', () => {
+    renderPage({
+      status: 'ready',
+      busy: false,
+      data: SNAPSHOT,
+      notice: {
+        kind: 'success',
+        action: 'organized',
+        organized: {
+          scanned: 1, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, consolidated: 0, categorized: 0,
+          tagsNormalized: 0, duplicatesRemoved: 0, degraded: 0, redacted: 0, organizedAt: 1,
+          skipped: [{
+            sessionId: 's1', title: '', code: 'failed-too-often', reason: 'capture failed 3 times',
+          }],
+        },
+      },
+    })
+    const list = screen.getByRole('list', { name: en['skipped.label'] })
     expect(within(list).getByText(en['skipped.untitled'])).toBeTruthy()
-    expect(within(list).getByText('holds no user text')).toBeTruthy()
+    expect(within(list).getByRole('button', { name: en['skipped.action'] })).toBeTruthy()
   })
 
   it('retries one skipped conversation through its capture-now action', () => {
@@ -399,9 +496,11 @@ describe('knowledge base notices', () => {
         kind: 'success',
         action: 'organized',
         organized: {
-          scanned: 5, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, categorized: 0,
+          scanned: 5, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, consolidated: 0, categorized: 0,
           tagsNormalized: 0, duplicatesRemoved: 0, degraded: 0, redacted: 0, organizedAt: 1,
-          skipped: [{ sessionId: 's1', title: 'Old chat', reason: 'capture failed 3 times' }],
+          skipped: [{
+            sessionId: 's1', title: 'Old chat', code: 'failed-too-often', reason: 'capture failed 3 times',
+          }],
         },
       },
     })
@@ -410,7 +509,7 @@ describe('knowledge base notices', () => {
     if (row === null) throw new Error('skipped row missing')
     fireEvent.click(within(row).getByRole('button', { name: en['skipped.action'] }))
     expect(props.onCapture).toHaveBeenCalledWith({
-      sessionId: 's1', title: 'Old chat', reason: 'capture failed 3 times',
+      sessionId: 's1', title: 'Old chat', code: 'failed-too-often', reason: 'capture failed 3 times',
     })
   })
 
@@ -423,9 +522,11 @@ describe('knowledge base notices', () => {
         kind: 'success',
         action: 'organized',
         organized: {
-          scanned: 1, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, categorized: 0,
+          scanned: 1, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, consolidated: 0, categorized: 0,
           tagsNormalized: 0, duplicatesRemoved: 0, degraded: 0, redacted: 0, organizedAt: 1,
-          skipped: [{ sessionId: 's1', title: 'Old chat', reason: 'capture failed 3 times' }],
+          skipped: [{
+            sessionId: 's1', title: 'Old chat', code: 'failed-too-often', reason: 'capture failed 3 times',
+          }],
         },
       },
     })

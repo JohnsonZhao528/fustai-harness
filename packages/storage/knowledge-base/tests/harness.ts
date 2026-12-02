@@ -36,6 +36,8 @@ export interface KnowledgeBaseHarness {
   service: Context['knowledgeBase']
   /** Organize model calls in dispatch order. */
   modelCalls: FakeModelCall[]
+  /** Session ids whose transcript the service read, in dispatch order. */
+  readSessionCalls: string[]
   /** `ctx.logger.warn` messages from plugin construction on, in dispatch order. */
   warnings: string[]
   /** Add or replace one conversation the session-query stub exposes. Function-typed for safe destructuring. */
@@ -93,6 +95,9 @@ const FAKE_EMBEDDING_MODEL: EmbeddingModel = {
   quantized: false,
 }
 
+/** Longest text the fake provider accepts, so fixtures build inputs the same way the service does. */
+export const FAKE_EMBEDDING_MAX_INPUT_CHARS = 2000
+
 /** Scripted outcome of one embedding call: the batch's vectors, or a failure. */
 export type FakeEmbeddingOutcome =
   | { readonly vectors: readonly EmbeddingVector[] }
@@ -136,6 +141,7 @@ function fakeEmbedding(options: FakeEmbeddingOptions): FakeEmbedding {
   const zero: EmbeddingVector = Array.from({ length: model.dimensions }, () => 0)
   const provider: EmbeddingService = {
     model,
+    maxInputChars: FAKE_EMBEDDING_MAX_INPUT_CHARS,
     status: () => status,
     embed: async (request: EmbeddingRequest) => {
       calls.push(request)
@@ -203,6 +209,8 @@ export interface FakeModelCall {
   readonly provider: string | undefined
   readonly model: string | undefined
   readonly maxTokens: number | undefined
+  /** Reasoning effort the control selector requested, when it requested one. */
+  readonly reasoningEffort: string | undefined
   readonly system: string | undefined
   readonly input: string
   /** Source kind the call stamps its user message with. */
@@ -269,23 +277,40 @@ export interface KnowledgeBaseHarnessOptions {
   readonly workspaceResolveFails?: true
   /** Scripted organize model replies in dispatch order; a missing reply fails the stream. */
   readonly replies?: readonly FakeModelReply[]
+  /**
+   * Reasoning efforts the fake route advertises, least to greatest; defaults to
+   * `['off', 'high']`. Pass a list without `off` for a route that cannot stop
+   * reasoning at its minimum level.
+   */
+  readonly reasoningEfforts?: readonly string[]
   /** Write primitives that reject right after seeding, before the service starts. */
   readonly failWritesAfterSeed?: number
 }
 
 /** Scripted organize model that records each call and replays one reply. */
-function fakeLlm(replies: readonly FakeModelReply[], calls: FakeModelCall[]): unknown {
+function fakeLlm(
+  replies: readonly FakeModelReply[],
+  calls: FakeModelCall[],
+  reasoningEfforts: readonly string[],
+): unknown {
   return {
     async prepareCall(
       request: { provider?: string; model?: string; maxTokens?: number },
       _signal?: AbortSignal,
-      configure?: (controls: object) => object,
+      configure?: (controls: object, model: object) => Readonly<Record<string, unknown>>,
     ) {
       // The real runtime runs the caller's pure control selector before
       // resolving defaults; exercise it so the shipped prepareCall path runs.
-      const tuned = configure === undefined
+      const tuned: Readonly<Record<string, unknown>> = configure === undefined
         ? {}
-        : { ...configure({ maxTokens: request.maxTokens }), provider: request.provider, model: request.model }
+        : {
+          ...configure(
+            { maxTokens: request.maxTokens },
+            { reasoning: { efforts: reasoningEfforts.map(id => ({ id })) } },
+          ),
+          provider: request.provider,
+          model: request.model,
+        }
       const reply = replies[calls.length] ?? { error: 'no scripted reply' }
       return {
         config: { ...request, ...tuned },
@@ -301,6 +326,7 @@ function fakeLlm(replies: readonly FakeModelReply[], calls: FakeModelCall[]): un
             provider: request.provider,
             model: request.model,
             maxTokens: request.maxTokens,
+            reasoningEffort: typeof tuned.reasoningEffort === 'string' ? tuned.reasoningEffort : undefined,
             system: options.system,
             input: block?.type === 'text' && block.text !== undefined ? block.text : '',
             sourceKind: options.messages[0]?.source?.kind,
@@ -355,7 +381,7 @@ function fakeWorkspaceRegistry(
 }
 
 /** Session-query stub replaying the scripted sessions, including later additions. */
-function fakeSessionQuery(sessions: FakeSession[], listFails?: true): unknown {
+function fakeSessionQuery(sessions: FakeSession[], readCalls: string[], listFails?: true): unknown {
   const find = (id: string) => sessions.find(session => session.id === id)
   return {
     listSessions: async () => {
@@ -387,6 +413,7 @@ function fakeSessionQuery(sessions: FakeSession[], listFails?: true): unknown {
       })
     },
     readSession: async (id: string) => {
+      readCalls.push(id)
       const session = find(id)
       if (session === undefined || session.readFails) throw new Error(`cannot read session ${id}`)
       return { session: {}, events: session.events.map(toLogEvent) }
@@ -424,6 +451,7 @@ export async function harness(options: KnowledgeBaseHarnessOptions = {}): Promis
     sessions = [],
     workspaces = {},
     replies = [],
+    reasoningEfforts = ['off', 'high'],
     noSessionQuery,
     sessionListFails,
     failWritesAfterSeed,
@@ -467,11 +495,14 @@ export async function harness(options: KnowledgeBaseHarnessOptions = {}): Promis
     return async () => { await facility.closeAll(); unmount() }
   })
   const modelCalls: FakeModelCall[] = []
+  const readSessionCalls: string[] = []
   const records: FakeSession[] = [...sessions]
   const warnings: string[] = []
-  ctx.provide('llm', fakeLlm(replies, modelCalls) as never)
+  ctx.provide('llm', fakeLlm(replies, modelCalls, reasoningEfforts) as never)
   ctx.provide('workspaceRegistry', fakeWorkspaceRegistry(workspaces, workspaceResolveFails) as never)
-  if (!noSessionQuery) ctx.provide('sessionQuery', fakeSessionQuery(records, sessionListFails) as never)
+  if (!noSessionQuery) {
+    ctx.provide('sessionQuery', fakeSessionQuery(records, readSessionCalls, sessionListFails) as never)
+  }
   const embeddings = embedding === undefined ? undefined : fakeEmbedding(embedding)
   if (embeddings !== undefined) ctx.provide('embedding', embeddings.provider)
   // The constructor warns before a test can attach, so capture warnings from here on.
@@ -482,6 +513,7 @@ export async function harness(options: KnowledgeBaseHarnessOptions = {}): Promis
     ctx,
     service: ctx.knowledgeBase,
     modelCalls,
+    readSessionCalls,
     warnings,
     embedding: embeddings,
     readTable: async <T>(table: string): Promise<Record<string, T>> => {

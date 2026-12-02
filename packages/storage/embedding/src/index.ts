@@ -36,6 +36,12 @@ export interface EmbeddingService {
   /** Model identity the provider serves; present once the provider is constructed. */
   readonly model: EmbeddingModel
   /**
+   * Maximum UTF-16 length of one text this provider accepts; `embed` rejects a
+   * longer input. A consumer embedding stored documents cuts its text to this
+   * length so one long document cannot fail the call for its whole batch.
+   */
+  readonly maxInputChars: number
+  /**
    * Read current readiness without downloading, loading, or running inference.
    * @returns the provider's present availability state.
    */

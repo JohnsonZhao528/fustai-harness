@@ -17,14 +17,25 @@ import type {
 } from './types.ts'
 
 /**
- * Text one entry is embedded from: its title and body. Tags and aliases stay
- * keyword-only signals, so the vector is never the only route to a literal hit
- * and a keyword hit never depends on the model.
+ * Text one entry is embedded from: its title and body, cut to the provider's
+ * accepted input length. Tags and aliases stay keyword-only signals, so the
+ * vector is never the only route to a literal hit and a keyword hit never
+ * depends on the model.
  * @param entry - Title and body to combine.
+ * @param maxChars - Longest text the mounted provider accepts, from
+ * `EmbeddingService.maxInputChars`.
  * @returns The embedding input for that entry.
  */
-export function embeddingInput(entry: Pick<KnowledgeBaseEntry, 'title' | 'content'>): string {
-  return `${entry.title}\n${entry.content}`
+export function embeddingInput(
+  entry: Pick<KnowledgeBaseEntry, 'title' | 'content'>,
+  maxChars: number,
+): string {
+  const text = `${entry.title}\n${entry.content}`
+  if (text.length <= maxChars) return text
+  // Cutting between a surrogate pair would leave one unpaired code unit.
+  const last = text.charCodeAt(maxChars - 1)
+  const half = last >= 0xd800 && last <= 0xdbff ? 1 : 0
+  return text.slice(0, maxChars - half)
 }
 
 /**
@@ -111,6 +122,7 @@ interface VectorizedEntry {
  * @param entries - Entries the caller may read.
  * @param rows - Stored rows keyed by entry id.
  * @param model - Model identity the query vector came from.
+ * @param maxChars - Longest text the provider accepts, used to rebuild each entry's embedding input.
  * @returns Cosine per entry id, with negative similarities clamped to zero.
  */
 export function querySimilarities(
@@ -118,12 +130,13 @@ export function querySimilarities(
   entries: readonly StoredKnowledgeBaseEntry[],
   rows: ReadonlyMap<string, StoredKnowledgeBaseEmbedding>,
   model: EmbeddingModel,
+  maxChars: number,
 ): Map<string, number> {
   const similarities = new Map<string, number>()
   for (const entry of entries) {
     const row = rows.get(entry.id)
     if (row === undefined) continue
-    if (embeddingIsStale(row, model, embeddingContentHash(embeddingInput(entry)))) continue
+    if (embeddingIsStale(row, model, embeddingContentHash(embeddingInput(entry, maxChars)))) continue
     if (row.vector.length !== query.length) continue
     const similarity = cosineSimilarity(query, row.vector)
     similarities.set(entry.id, similarity > 0 ? similarity : 0)

@@ -36,6 +36,7 @@ const UNSUPPORTED = (reason: string): Error => new Error(`Embedding is unavailab
 /** ONNX-backed embedding service with verified preparation and background warm-up. */
 class OnnxEmbeddingService implements EmbeddingService {
   readonly model: EmbeddingModel
+  readonly maxInputChars: number
   private embedder: Embedder | undefined
   private preparing: Promise<Embedder> | undefined
   private step = 'loading'
@@ -50,6 +51,7 @@ class OnnxEmbeddingService implements EmbeddingService {
       name: lock.repo, revision: lock.revision, dimensions: lock.dimensions,
       license: lock.license, quantized: config.quantized,
     }
+    this.maxInputChars = config.maxInputChars
   }
 
   /**

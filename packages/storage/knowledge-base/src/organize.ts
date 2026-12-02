@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-knowledge-base/src/organize
  */
 
-import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { FinishReason, GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { deadline } from '@deepseek-ai/dsh-timeout'
 import { assertNever, deepFreeze } from '@deepseek-ai/dsh-util-values'
@@ -27,6 +27,12 @@ declare module '@deepseek-ai/dsh-llm' {
 
 /** Timeout reason code surfaced when an organize model call exceeds `timeoutMs`. */
 export const KNOWLEDGE_ORGANIZE_TIMEOUT_CODE = 'KNOWLEDGE_ORGANIZE_TIMEOUT'
+
+/**
+ * Effort that spends none of the output budget on thinking. These prompts only
+ * format a small JSON reply, and reasoning tokens count against `maxTokens`.
+ */
+const NO_REASONING = ReasoningEffortId('off')
 
 /** Provider and model of the auxiliary organize model. */
 export interface OrganizeModelRoute {
@@ -73,15 +79,37 @@ const EntryCategorySchema = z.object({
  * @returns The inventory block appended to a prompt.
  */
 export function renderInventory(inventory: readonly CategoryInventoryItem[]): string {
-  if (inventory.length === 0) return 'No categories exist yet; propose a short new category name.'
+  if (inventory.length === 0) return 'No categories exist yet.'
   const lines = inventory.map(item => `- ${item.name} (${item.entryCount} entries)`)
   return `Existing categories, most-used first:\n${lines.join('\n')}`
 }
 
-const CATEGORY_RULE =
-  `"category" is a category display name of at most ${MAX_CATEGORY_NAME_LENGTH} characters. `
-  + 'Reuse an existing category name verbatim whenever one fits; '
-  + 'propose a new short category name only when none does.'
+/** Reference dimensions: the breadth a category should keep, not an allowed set. */
+export const CATEGORY_DIMENSIONS: ReadonlyArray<readonly [id: string, meaning: string]> = [
+  ['user', 'who the user is: identity, background, accounts, and environment'],
+  ['operation', 'a repeatable procedure or command sequence'],
+  ['project', 'facts, decisions, or status about one specific project or workspace'],
+  ['preference', 'standards, conventions, and how the user wants work done'],
+  ['reference', 'external material: documentation, links, specifications, general knowledge'],
+  ['other', 'only when none of the dimensions above fits'],
+]
+
+const DIMENSION_LIST = CATEGORY_DIMENSIONS
+  .map(([id, meaning]) => `- ${id}: ${meaning}`)
+  .join('\n')
+
+/**
+ * Prompt text fixing how a category is named. Models reuse an existing name and
+ * may propose a new one, but only at the breadth of the reference dimensions, so
+ * one pass cannot fragment a store into per-entry names.
+ */
+export const CATEGORY_RULE =
+  `"category" is a category display name of at most ${MAX_CATEGORY_NAME_LENGTH} characters naming one `
+  + 'broad subject area that can hold many later entries. Reuse an existing name verbatim whenever one '
+  + 'covers the entry; propose a new short name only when none does. A new name stays as broad as these '
+  + 'reference dimensions:\n'
+  + `${DIMENSION_LIST}\n`
+  + 'Never name a category after one file, command, session, or single fact.'
 
 const CLASSIFY_SYSTEM =
   'You classify one knowledge entry into exactly one category. '
@@ -167,7 +195,12 @@ export async function modelText(
     provider: model.provider,
     model: model.model,
     maxTokens: model.maxOutputTokens,
-  }, callDeadline.signal, controls => controls)
+  }, callDeadline.signal, (controls, info) => {
+    // A route that lists no `off` still reasons at its minimum level; leave it
+    // alone rather than turn a capture pass into a rejected call.
+    if (info.reasoning?.efforts.some(effort => effort.id === NO_REASONING) !== true) return controls
+    return { ...controls, reasoningEffort: NO_REASONING }
+  })
   const options: GenerateOptions = deepFreeze({
     ...call.config,
     messages: [createUserMessage({
@@ -322,4 +355,58 @@ export async function classifyEntry(
   const body = composeInput(`Title: ${input.title}\n\n${input.content}`, input.inventory, model.maxInputBytes)
   const text = await modelText(ctx, model, CLASSIFY_SYSTEM, body, 'dsh-knowledge-base-organize')
   return EntryCategorySchema.parse(parseJsonObject(text)).category
+}
+
+/** JSON the consolidation prompt asks the model to return. */
+const CategoryMergeSchema = z.object({
+  categories: z.array(z.object({
+    from: z.string().trim().min(1).max(MAX_CATEGORY_NAME_LENGTH),
+    to: z.string().trim().min(1).max(MAX_CATEGORY_NAME_LENGTH),
+  })),
+})
+
+const CONSOLIDATE_SYSTEM =
+  'You keep the categories of a knowledge base few and broad. '
+  + 'Reply with a single JSON object and nothing else: {"categories":[{"from": string, "to": string}]}. '
+  + '"from" is one of the listed category names, verbatim. "to" is the broader category that should hold '
+  + 'everything filed under "from": reuse a listed name that already covers them, or take one of these '
+  + 'reference dimensions when it fits:\n'
+  + `${DIMENSION_LIST}\n`
+  + 'Merge the narrowest and least-used categories first, give each listed name at most one target, and '
+  + 'name a target that is not in the list only when it covers several of them. '
+  + 'Omit a category that already sits at the right breadth.'
+
+/**
+ * Ask the organize model to fold a fragmented category set into at most `limit`
+ * names. The caller enforces the limit: a reply that leaves too many names
+ * still contributes its merges, and the caller folds the rest.
+ * @param ctx - Host context exposing the LLM service.
+ * @param model - Resolved organize model: route plus bounds.
+ * @param inventory - Categories in use, most-used first.
+ * @param limit - Most categories the reply may leave behind.
+ * @returns Category name to target name; a name the reply omits keeps itself.
+ * @throws when the call fails, the reply is not the required JSON, or it maps a name the
+ * inventory does not list.
+ */
+export async function consolidateCategoryNames(
+  ctx: Context,
+  model: OrganizeModel,
+  inventory: readonly CategoryInventoryItem[],
+  limit: number,
+): Promise<ReadonlyMap<string, string>> {
+  const block = `${renderInventory(inventory)}\n\nKeep at most ${limit} categories.`
+  const text = await modelText(
+    ctx,
+    model,
+    CONSOLIDATE_SYSTEM,
+    fitInput(block, model.maxInputBytes),
+    'dsh-knowledge-base-organize',
+  )
+  const known = new Set(inventory.map(item => item.name))
+  const mapping = new Map<string, string>()
+  for (const pair of CategoryMergeSchema.parse(parseJsonObject(text)).categories) {
+    if (!known.has(pair.from)) throw new Error(`organize model mapped unknown category ${pair.from}`)
+    mapping.set(pair.from, pair.to)
+  }
+  return mapping
 }

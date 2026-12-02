@@ -1069,6 +1069,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'readonly maxInputChars: number',
+        description: 'Maximum UTF-16 length of one text this provider accepts; `embed` rejects a longer input. A consumer embedding stored documents cuts its text to this length so one long document cannot fail the call for its whole batch.',
+        parameters: [],
+      },
+      {
         signature: 'status(): EmbeddingAvailability',
         description: 'Read current readiness without downloading, loading, or running inference.',
         parameters: [],
@@ -1514,7 +1519,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'organize\') async organize(): Promise<KnowledgeBaseOrganizeResult>',
-        description: 'Capture recent conversations and normalize stored entries now: extract durable facts from conversations whose content changed, fill missing categories, clean tags, and remove entries that duplicate another entry\'s category, scope, title, and body.',
+        description: 'Capture recent conversations and normalize stored entries now: extract durable facts from conversations this pass has never captured, re-derive entries still filed under the default category, fold a category set above `maxCategories` down to that limit, clean tags, and remove entries that duplicate another entry\'s category, scope, title, and body. A person asked for this pass, so it skips an already captured conversation without reading its transcript and ignores the automatic per-hour call cap.',
         parameters: [],
         returns: 'Counts describing the pass.',
       },
@@ -6156,7 +6161,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeBaseCaptureSkip',
-    declaration: 'export interface KnowledgeBaseCaptureSkip {\n    readonly sessionId: string;\n    readonly title: string;\n    readonly reason: string;\n}',
+    declaration: 'export interface KnowledgeBaseCaptureSkip {\n    readonly sessionId: string;\n    readonly title: string;\n    readonly code: KnowledgeBaseCaptureSkipCode;\n    readonly reason: string;\n}',
+  },
+  {
+    name: 'KnowledgeBaseCaptureSkipCode',
+    declaration: 'export type KnowledgeBaseCaptureSkipCode = \'unreadable\' | \'no-user-text\' | \'too-short\' | \'no-assistant-reply\' | \'failed-too-often\';',
   },
   {
     name: 'KnowledgeBaseCategoryRecord',
@@ -6204,7 +6213,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeBaseOrganizeResult',
-    declaration: 'export interface KnowledgeBaseOrganizeResult {\n    readonly scanned: number;\n    readonly imported: number;\n    readonly entriesCreated: number;\n    readonly skipped: readonly KnowledgeBaseCaptureSkip[];\n    readonly deferred: number;\n    readonly categorized: number;\n    readonly tagsNormalized: number;\n    readonly duplicatesRemoved: number;\n    readonly reclassified: number;\n    readonly degraded: number;\n    readonly redacted: number;\n    readonly organizedAt: number;\n}',
+    declaration: 'export interface KnowledgeBaseOrganizeResult {\n    readonly scanned: number;\n    readonly imported: number;\n    readonly entriesCreated: number;\n    readonly skipped: readonly KnowledgeBaseCaptureSkip[];\n    readonly deferred: number;\n    readonly categorized: number;\n    readonly tagsNormalized: number;\n    readonly duplicatesRemoved: number;\n    readonly reclassified: number;\n    readonly consolidated: number;\n    readonly degraded: number;\n    readonly redacted: number;\n    readonly organizedAt: number;\n}',
   },
   {
     name: 'KnowledgeBaseRenameCategoryRequest',

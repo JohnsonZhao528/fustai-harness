@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.0/embedding-max-input-chars/guide.md
+/:
+  en: cb19a02ca011ffda
+  zh: 14218727d118e2d5
+/embedding-providers-declare-their-maximum-input-length:
+  en: 1353d4848d6dfc9c
+  zh: c8c5e542ade35441
+/embedding-providers-declare-their-maximum-input-length/change:
+  en: 2ed33e63f8681b34
+  zh: 0342d07ec400dbc3
+/embedding-providers-declare-their-maximum-input-length/migration:
+  en: d7a8e5844868c2ac
+  zh: 2eca4af1520c9fec

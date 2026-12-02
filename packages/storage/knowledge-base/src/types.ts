@@ -157,12 +157,31 @@ export interface KnowledgeBaseFailure {
 /** Result of a mutating knowledge base operation. */
 export type KnowledgeBaseMutationResult = KnowledgeBaseSuccess | KnowledgeBaseFailure
 
+/**
+ * Why one conversation was left out of a capture pass. Only `failed-too-often`
+ * names a conversation a forced retry can still capture; every other code means
+ * the conversation itself has nothing to capture until it changes.
+ */
+export type KnowledgeBaseCaptureSkipCode =
+  /** The session log could not be read this pass. */
+  | 'unreadable'
+  /** No user-authored text was recorded. */
+  | 'no-user-text'
+  /** The user text is shorter than the configured minimum. */
+  | 'too-short'
+  /** No assistant reply was recorded. */
+  | 'no-assistant-reply'
+  /** Past the attempt cap; retried only when the conversation changes. */
+  | 'failed-too-often'
+
 /** Why one conversation was left out of a capture pass. */
 export interface KnowledgeBaseCaptureSkip {
   /** Session id of the conversation that was left out. */
   readonly sessionId: string
   /** Stored title of that conversation; empty when it has none. */
   readonly title: string
+  /** Stable skip class, so a caller never matches on human-readable copy. */
+  readonly code: KnowledgeBaseCaptureSkipCode
   /** Human-readable reason, safe to display. */
   readonly reason: string
 }
@@ -175,7 +194,11 @@ export interface KnowledgeBaseCaptureResult {
   readonly created: number
   /** Captured items whose text held a credential and was redacted before writing. */
   readonly redacted: number
-  /** Conversations whose content was already captured, so no model call was spent. */
+  /**
+   * Conversations left alone because an earlier pass already handled them and no
+   * model call was spent. An organize pass also counts here a conversation it
+   * skipped without reading its transcript.
+   */
   readonly unchanged: number
   /** Conversations left out, each with its reason. */
   readonly skipped: readonly KnowledgeBaseCaptureSkip[]
@@ -231,6 +254,8 @@ export interface KnowledgeBaseOrganizeResult {
   readonly duplicatesRemoved: number
   /** Legacy entries whose category was re-derived by the model this pass. */
   readonly reclassified: number
+  /** Categories the model folded into a broader category this pass. */
+  readonly consolidated: number
   /** Conversations whose capture call failed. */
   readonly degraded: number
   /** Captured entries whose text was redacted before it was written. */

@@ -40,7 +40,7 @@ function capturedItem(slot: string, title: string, extra: object = {}): object {
     slot,
     title,
     content: `${title} is the rule for this project.`,
-    category: 'Deploy',
+    category: 'project',
     tags: [],
     aliases: [],
     kind: 'project-fact',
@@ -75,12 +75,33 @@ describe('conversation capture', () => {
       title: 'Canary freeze window',
       content: 'Canary freeze window is the rule for this project.',
       tags: ['conversation', 'deploy'],
-      categoryName: 'Deploy',
+      categoryName: 'project',
       scope: { kind: 'user' },
     }])
-    // A name the store has never seen becomes a category record of its own.
-    expect(categories.find(record => record.name === 'Deploy'))
-      .toEqual({ id: entries[0]!.category, name: 'Deploy', entryCount: 1 })
+    // A seeded name in the reply resolves to its seeded record.
+    expect(categories.find(record => record.name === 'project'))
+      .toEqual({ id: entries[0]!.category, name: 'project', entryCount: 1 })
+  })
+
+  it('asks the capture model for no thinking and for room for the whole reply', async () => {
+    const { service, setSession, modelCalls } = await harness({
+      config: withModel(),
+      replies: [remembers(capturedItem('canary', 'Canary freeze window'))],
+    })
+    setSession({ id: 's1', events: conversation('Canary rollout window') })
+    await service.captureNow({})
+    expect(modelCalls[0]).toMatchObject({ maxTokens: 4096, reasoningEffort: 'off' })
+  })
+
+  it('leaves the reasoning effort alone on a route that cannot stop thinking', async () => {
+    const { service, setSession, modelCalls } = await harness({
+      config: withModel(),
+      reasoningEfforts: ['low', 'high'],
+      replies: [remembers(capturedItem('canary', 'Canary freeze window'))],
+    })
+    setSession({ id: 's1', events: conversation('Canary rollout window') })
+    await service.captureNow({})
+    expect(modelCalls[0]!.reasoningEffort).toBeUndefined()
   })
 
   it('names the conversation in the prompt only when a title snapshot exists', async () => {
@@ -101,7 +122,7 @@ describe('conversation capture', () => {
     expect(untitled.modelCalls[0]!.input).not.toContain('Conversation title:')
   })
 
-  it('bounds items and aliases in the capture prompt', async () => {
+  it('bounds captured items and aliases by the configuration', async () => {
     const { service, setSession, modelCalls } = await harness({
       config: withModel({ maxItemsPerSession: 1, maxAliases: 1 }),
       replies: [remembers(
@@ -113,7 +134,9 @@ describe('conversation capture', () => {
     expect(await service.captureNow({})).toMatchObject({ captured: 1, created: 1 })
     expect(modelCalls[0]!.system).toContain('Otherwise produce at most 1 items.')
     expect(modelCalls[0]!.system).toContain('"aliases" holds at most 1 alternative names,')
-    expect(titles((await service.list()).entries)).toEqual(['First rule'])
+    const entries = (await service.list()).entries
+    expect(titles(entries)).toEqual(['First rule'])
+    expect(entries[0]!.aliases).toEqual(['alpha'])
   })
 
   it('records nothing when the model declines to remember', async () => {
@@ -254,27 +277,27 @@ describe('conversation capture', () => {
     expect(modelCalls).toEqual([])
   })
 
-  it('reports a capture failure and stops retrying at the attempt cap', async () => {
-    const { service, setSession, modelCalls, warnings } = await harness({
-      config: withModel({ maxAttempts: 1 }),
+  it('reports a capture failure and stops automatic retries at the attempt cap', async () => {
+    vi.useFakeTimers()
+    const { service, emitSessionEvent, modelCalls, warnings } = await harness({
+      config: withModel({ maxAttempts: 1, captureDebounceMs: 1000 }),
+      sessions: [{ id: 's1', events: conversation('Canary rollout window') }],
       replies: [{ error: 'capture model unavailable' }, remembers(capturedItem('canary', 'Canary rule'))],
     })
-    setSession({ id: 's1', events: conversation('Canary rollout window') })
-    expect(await service.captureNow({})).toMatchObject({
-      captured: 0, created: 0, unchanged: 0, deferred: 0, failed: 1, skipped: [],
-    })
+    await settle()
+    expect(modelCalls).toHaveLength(1)
     expect(warnings.join('\n')).toContain('capture for session s1 failed')
     expect((await service.list()).entries).toEqual([])
 
-    expect(await service.captureNow({})).toMatchObject({
-      captured: 0,
-      failed: 0,
-      skipped: [{ sessionId: 's1', reason: 'capture failed 1 times; it is retried once the conversation changes' }],
-    })
+    // A new turn leaves a conversation whose attempts ran out alone.
+    emitSessionEvent('s1', 'turn/end')
+    await vi.advanceTimersByTimeAsync(5000)
     expect(modelCalls).toHaveLength(1)
 
-    setSession({ id: 's1', events: conversation('Canary rollout window revised') })
-    expect(await service.captureNow({})).toMatchObject({ captured: 1, created: 1, failed: 0, skipped: [] })
+    // A person-requested organize still retries it.
+    expect(await service.organize()).toMatchObject({ imported: 1, degraded: 0, skipped: [] })
+    expect(modelCalls).toHaveLength(2)
+    expect(titles((await service.list()).entries)).toEqual(['Canary rule'])
   })
 
   it('re-judges a suppressed conversation on demand when forced', async () => {
@@ -302,7 +325,6 @@ describe('conversation capture', () => {
     })
     setSession({ id: 's1', events: conversation('Canary rollout window') })
     await service.captureNow({})
-    expect(await service.captureNow({})).toMatchObject({ captured: 0, skipped: [{ sessionId: 's1' }] })
     expect(await service.captureNow({ sessionId: 's1', force: true })).toMatchObject({
       captured: 1, created: 1, failed: 0, skipped: [],
     })
@@ -334,26 +356,59 @@ describe('conversation capture', () => {
     expect(titles((await service.list()).entries)).toEqual(['Canary rule'])
   })
 
-  it('defers conversations beyond the call budget', async () => {
+  it('defers conversations beyond the automatic call budget', async () => {
     const hourly = await harness({
       config: withModel({ maxCallsPerHour: 1 }),
+      sessions: [
+        { id: 's1', events: conversation('Alpha rule') },
+        { id: 's2', events: conversation('Beta rule') },
+      ],
       replies: [
         remembers(capturedItem('alpha', 'Alpha rule')),
         remembers(capturedItem('beta', 'Beta rule')),
       ],
     })
-    hourly.setSession({ id: 's1', events: conversation('Alpha rule') })
-    hourly.setSession({ id: 's2', events: conversation('Beta rule') })
-    expect(await hourly.service.captureNow({})).toMatchObject({ captured: 1, created: 1, deferred: 1, skipped: [] })
+    await settle()
     expect(hourly.modelCalls).toHaveLength(1)
+    expect((await hourly.service.list()).entries).toHaveLength(1)
 
     const exhausted = await harness({
       config: withModel({ maxCallsPerDay: 0 }),
+      sessions: [{ id: 's1', events: conversation('Alpha rule') }],
       replies: [remembers(capturedItem('alpha', 'Alpha rule'))],
     })
-    exhausted.setSession({ id: 's1', events: conversation('Alpha rule') })
-    expect(await exhausted.service.captureNow({})).toMatchObject({ captured: 0, created: 0, deferred: 1 })
+    await settle()
     expect(exhausted.modelCalls).toEqual([])
+    expect((await exhausted.service.list()).entries).toEqual([])
+  })
+
+  it('captures past the automatic call caps when a person runs organize', async () => {
+    const hourly = await harness({
+      config: withModel({ maxCallsPerHour: 1 }),
+      sessions: [
+        { id: 's1', events: conversation('Alpha rule') },
+        { id: 's2', events: conversation('Beta rule') },
+      ],
+      replies: [
+        remembers(capturedItem('alpha', 'Alpha rule')),
+        remembers(capturedItem('beta', 'Beta rule')),
+      ],
+    })
+    await settle()
+    expect(hourly.modelCalls).toHaveLength(1)
+    expect(await hourly.service.organize()).toMatchObject({ imported: 1, deferred: 0 })
+    expect(hourly.modelCalls).toHaveLength(2)
+    expect((await hourly.service.list()).entries).toHaveLength(2)
+
+    const dayCapped = await harness({
+      config: withModel({ maxCallsPerDay: 0 }),
+      sessions: [{ id: 's1', events: conversation('Alpha rule') }],
+      replies: [remembers(capturedItem('alpha', 'Alpha rule'))],
+    })
+    await settle()
+    expect(dayCapped.modelCalls).toEqual([])
+    expect(await dayCapped.service.organize()).toMatchObject({ imported: 1, deferred: 0 })
+    expect(dayCapped.modelCalls).toHaveLength(1)
   })
 
   it('captures at most ten conversations per pass and drains the deferred one on the next tick', async () => {
@@ -553,7 +608,7 @@ describe('conversation capture', () => {
     expect(titles((await service.list()).entries)).toEqual(['Alpha rule', 'Beta rule'])
   })
 
-  it('assigns conversation scope from the working directory', async () => {
+  it('assigns conversation scope from the working directory, registered or not', async () => {
     const { service } = await harness({
       config: withModel(),
       workspaces: { '/repo': 'w1' },
@@ -578,8 +633,8 @@ describe('conversation capture', () => {
       scopeReason: 'A repository convention that only applies to this project.',
     })
     expect(byTitle.get('Outside rule')).toMatchObject({
-      scope: { kind: 'user' },
-      projectId: null,
+      scope: { kind: 'project', workspaceId: WorkspaceId('/outside') },
+      projectId: '/outside',
     })
   })
 
@@ -722,6 +777,22 @@ describe('organize and reclassify', () => {
     expect(survivor?.content).toBe('shareable step')
   })
 
+  it('skips an already captured conversation when a person asks to organize again', async () => {
+    const { service, setSession, modelCalls, readSessionCalls } = await harness({
+      config: withModel(),
+      replies: [remembers(capturedItem('canary', 'Canary freeze window'))],
+    })
+    setSession({ id: 's1', events: conversation('Canary rollout window') })
+    expect(await service.captureNow({})).toMatchObject({ created: 1 })
+    expect(readSessionCalls).toEqual(['s1'])
+
+    const result = await service.organize()
+    // A handled conversation is not read again, so the pass spends no capture call.
+    expect(readSessionCalls).toEqual(['s1'])
+    expect(result).toMatchObject({ imported: 0, entriesCreated: 0 })
+    expect(modelCalls).toHaveLength(1)
+  })
+
   it('reclassifies legacy entries through the organize model', async () => {
     const { service, modelCalls } = await harness({
       config: { provider: 'p', model: 'm' },
@@ -743,7 +814,154 @@ describe('organize and reclassify', () => {
     expect(modelCalls[0]!.input).toContain('other (1 entries)')
   })
 
-  it('normalizes tags without reclassifying a correctly categorized entry', async () => {
+  it('folds an oversized category set into the configured maximum', async () => {
+    const { service, modelCalls } = await harness({
+      config: { provider: 'p', model: 'm', maxCategories: 2 },
+      noSessionQuery: true,
+      replies: [JSON.stringify({
+        categories: [
+          { from: 'Alpha', to: 'Project' },
+          { from: 'Beta', to: 'Project' },
+          { from: 'Gamma', to: 'Project' },
+        ],
+      })],
+    })
+    for (const name of ['Alpha', 'Beta', 'Gamma']) {
+      const created = await service.create({ title: `${name} fact`, content: 'body', tags: [], category: name })
+      if (!created.ok) throw new Error('knowledge base create failed')
+    }
+    await settle()
+    const result = await service.organize()
+    expect(result.consolidated).toBe(3)
+    expect(modelCalls).toHaveLength(1)
+    const { entries, categories } = await service.list()
+    expect(entries.map(entry => entry.categoryName)).toEqual(['project', 'project', 'project'])
+    expect(categories.filter(record => record.entryCount > 0).map(record => record.name)).toEqual(['project'])
+  })
+
+  it('folds the categories a model reply leaves above the limit into the default category', async () => {
+    const { service, modelCalls } = await harness({
+      config: { provider: 'p', model: 'm', maxCategories: 3 },
+      noSessionQuery: true,
+      replies: [JSON.stringify({ categories: [] })],
+    })
+    for (const name of ['Alpha', 'Beta', 'Gamma', 'Delta']) {
+      const created = await service.create({ title: `${name} fact`, content: 'body', tags: [], category: name })
+      if (!created.ok) throw new Error('knowledge base create failed')
+    }
+    await settle()
+    const result = await service.organize()
+    expect(result.consolidated).toBe(2)
+    expect(modelCalls).toHaveLength(1)
+    const { entries, categories } = await service.list()
+    const inUse = categories.filter(record => record.entryCount > 0)
+    expect(inUse.length).toBeLessThanOrEqual(3)
+    expect(inUse.map(record => record.name)).toContain('other')
+    expect(entries.filter(entry => entry.categoryName === 'other')).toHaveLength(2)
+  })
+
+  it('files a model-proposed name over the category limit under the default', async () => {
+    const { service } = await harness({
+      config: { provider: 'p', model: 'm', maxCategories: 2 },
+      seed: [[
+        'legacy',
+        { id: 'legacy', title: 'Deploy checklist', content: 'body', tags: [], createdAt: 1, updatedAt: 1 },
+      ]],
+      noSessionQuery: true,
+      replies: [
+        JSON.stringify({ category: 'Gamma' }),
+        JSON.stringify({
+          categories: [
+            { from: 'Alpha', to: 'Project' },
+            { from: 'Beta', to: 'Project' },
+          ],
+        }),
+      ],
+    })
+    await service.create({ title: 'Alpha fact', content: 'body', tags: [], category: 'Alpha' })
+    await service.create({ title: 'Beta fact', content: 'body', tags: [], category: 'Beta' })
+    await settle()
+    const result = await service.organize()
+    expect(result.reclassified).toBe(0)
+    const { entries, categories } = await service.list()
+    expect(entries.find(entry => entry.id === 'legacy')?.category).toBe('other')
+    expect(categories.map(record => record.name)).not.toContain('Gamma')
+  })
+
+  it('reuses a category whose name differs only in case and surrounding spaces', async () => {
+    const { service } = await harness({ noSessionQuery: true })
+    const first = await service.create({ title: 'First', content: 'body', tags: [], category: 'Alpha' })
+    const second = await service.create({ title: 'Second', content: 'body', tags: [], category: '  alpha  ' })
+    if (!first.ok || !second.ok) throw new Error('knowledge base create failed')
+    const { entries, categories } = await service.list()
+    expect(second.entry?.category).toBe(first.entry?.category)
+    expect(categories.filter(record => record.name === 'Alpha')).toHaveLength(1)
+    expect(entries.map(entry => entry.category)).toEqual([first.entry?.category, first.entry?.category])
+  })
+
+  it('leaves a category alone when a model maps it to its own name', async () => {
+    const { service } = await harness({
+      config: { provider: 'p', model: 'm', maxCategories: 2 },
+      noSessionQuery: true,
+      replies: [JSON.stringify({ categories: [{ from: 'Alpha', to: 'alpha' }] })],
+    })
+    for (const [index, name] of ['Alpha', 'Alpha', 'Alpha', 'Beta', 'Gamma'].entries()) {
+      const created = await service.create({
+        title: `${name} fact ${index}`, content: 'body', tags: [], category: name,
+      })
+      if (!created.ok) throw new Error('knowledge base create failed')
+    }
+    await settle()
+    const result = await service.organize()
+    // The self-mapping merges nothing; only the fold over the limit moves entries.
+    expect(result.consolidated).toBe(2)
+    const { entries } = await service.list()
+    expect(entries.filter(entry => entry.categoryName === 'Alpha')).toHaveLength(3)
+  })
+
+  it('keeps a renamed category a model maps back to its own seeded id', async () => {
+    const { service } = await harness({
+      config: { provider: 'p', model: 'm', maxCategories: 2 },
+      noSessionQuery: true,
+      replies: [JSON.stringify({
+        categories: [
+          { from: 'Docs', to: 'Reference' },
+          { from: 'Alpha', to: 'Reference' },
+          { from: 'Beta', to: 'Reference' },
+        ],
+      })],
+    })
+    for (const [title, category] of [['Docs fact', 'Reference'], ['Alpha fact', 'Alpha'], ['Beta fact', 'Beta']] as const) {
+      const created = await service.create({ title, content: 'body', tags: [], category })
+      if (!created.ok) throw new Error('knowledge base create failed')
+    }
+    await service.renameCategory({ id: 'reference', name: 'Docs' })
+    await settle()
+    const result = await service.organize()
+    expect(result.consolidated).toBe(2)
+    const { entries } = await service.list()
+    expect(entries.map(entry => entry.categoryName)).toEqual(['Docs', 'Docs', 'Docs'])
+  })
+
+  it('folds down after a consolidation reply names an unknown category', async () => {
+    const { service, warnings } = await harness({
+      config: { provider: 'p', model: 'm', maxCategories: 2 },
+      noSessionQuery: true,
+      replies: [JSON.stringify({ categories: [{ from: 'Nowhere', to: 'Project' }] })],
+    })
+    for (const name of ['Alpha', 'Beta', 'Gamma']) {
+      const created = await service.create({ title: `${name} fact`, content: 'body', tags: [], category: name })
+      if (!created.ok) throw new Error('knowledge base create failed')
+    }
+    await settle()
+    const result = await service.organize()
+    expect(warnings.join('\n')).toContain('cannot consolidate categories')
+    expect(result.consolidated).toBe(2)
+    const { categories } = await service.list()
+    expect(categories.filter(record => record.entryCount > 0).length).toBeLessThanOrEqual(2)
+  })
+
+  it('normalizes tags without re-judging an entry already filed under a category', async () => {
     const { service, modelCalls } = await harness({
       config: { provider: 'p', model: 'm' },
       seed: [[
@@ -780,17 +998,16 @@ describe('organize and reclassify', () => {
       ],
       noSessionQuery: true,
       replies: [
-        { finish: 'max-tokens', reasoning: 'the category is', text: '{"category": "Deploy"}' },
+        { finish: 'max-tokens', reasoning: 'the category is', text: '{"category": "operation"}' },
         { finish: 'tool-calls', text: '{"category": "Reference"}' },
-        { finish: 'aborted', text: '{"category": "Deploy"}' },
+        { finish: 'aborted', text: '{"category": "operation"}' },
       ],
     })
     const result = await service.organize()
     expect(result).toMatchObject({ scanned: 3, reclassified: 2, degraded: 0 })
-    const { entries, categories } = await service.list()
+    const { entries } = await service.list()
     const byId = new Map(entries.map(entry => [entry.id, entry]))
-    expect(byId.get('c')?.categoryName).toBe('Deploy')
-    expect(byId.get('c')?.category).toBe(categories.find(record => record.name === 'Deploy')?.id)
+    expect(byId.get('c')?.category).toBe('operation')
     expect(byId.get('b')?.category).toBe('reference')
     expect(byId.get('a')?.category).toBe('other')
     expect(warnings.join('\n')).toContain('cannot reclassify entry a: Error: call aborted')
@@ -805,7 +1022,7 @@ describe('organize and reclassify', () => {
       ]],
       noSessionQuery: true,
       failWritesAfterSeed: 1,
-      replies: [JSON.stringify({ category: 'Deploy' })],
+      replies: [JSON.stringify({ category: 'operation' })],
     })
     await settle()
     expect(warnings.join('\n')).toContain('automatic organization failed: Error: injected write failure')
@@ -1098,7 +1315,7 @@ describe('entry and category mutations', () => {
   })
 
   it('carries the attempt count across retries of an unchanged conversation', async () => {
-    const { service, setSession, modelCalls } = await harness({
+    const { service, setSession, modelCalls, readTable } = await harness({
       config: withModel({ maxAttempts: 2 }),
       replies: [
         { error: 'capture model unavailable' },
@@ -1109,16 +1326,11 @@ describe('entry and category mutations', () => {
     setSession({ id: 's1', events: conversation('Canary rollout window') })
     expect(await service.captureNow({})).toMatchObject({ captured: 0, failed: 1 })
     expect(await service.captureNow({})).toMatchObject({ captured: 0, failed: 1 })
-    expect(await service.captureNow({})).toMatchObject({
-      captured: 0,
-      failed: 0,
-      skipped: [{
-        sessionId: 's1',
-        title: '',
-        reason: 'capture failed 2 times; it is retried once the conversation changes',
-      }],
-    })
-    expect(modelCalls).toHaveLength(2)
+    expect((await readTable<{ attempts: number }>('captures')).s1).toMatchObject({ attempts: 2 })
+
+    // The cap stops automatic passes, not a person-requested one.
+    expect(await service.captureNow({})).toMatchObject({ captured: 1, created: 1, failed: 0, skipped: [] })
+    expect(modelCalls).toHaveLength(3)
   })
 
   it('captures without a title when that snapshot read rejects', async () => {
@@ -1136,17 +1348,20 @@ describe('entry and category mutations', () => {
       config: withModel(),
       replies: [remembers(capturedItem('canary', 'Canary rule'))],
       seedUsage: [
-        ['hour:0', { key: 'hour:0', count: 5, updatedAt: 0 }],
-        ['day:0', { key: 'day:0', count: 5, updatedAt: 0 }],
-        ['hour:legacy', { key: 'hour:legacy', count: 5, updatedAt: 0 }],
+        ['hour-0', { key: 'hour-0', count: 5, updatedAt: 0 }],
+        ['day-0', { key: 'day-0', count: 5, updatedAt: 0 }],
+        ['hour-legacy', { key: 'hour-legacy', count: 5, updatedAt: 0 }],
       ],
     })
     setSession({ id: 's1', events: conversation('Canary rollout window') })
     expect(await service.captureNow({})).toMatchObject({ captured: 1 })
     const usage = await readTable<{ key: string; count: number; updatedAt: number }>('capture_usage')
-    expect(usage['hour:0']).toBeUndefined()
-    expect(usage['day:0']).toBeUndefined()
-    expect(usage['hour:legacy']).toMatchObject({ count: 5 })
+    expect(usage['hour-0']).toBeUndefined()
+    expect(usage['day-0']).toBeUndefined()
+    expect(usage['hour-legacy']).toMatchObject({ count: 5 })
+    // A window key becomes a record file name in the `per-record` layout, which
+    // rejects anything outside `[a-zA-Z0-9_-]` and fails the whole capture pass.
+    expect(Object.keys(usage).every(key => /^[a-zA-Z0-9_-]+$/.test(key))).toBe(true)
   })
 
   it('ignores a turn that did not end and cancels the capture it still owes', async () => {
@@ -1182,7 +1397,7 @@ describe('organize model inputs and replies', () => {
           updatedAt: 1,
         },
       ]],
-      replies: [JSON.stringify({ category: 'Deploy' })],
+      replies: [JSON.stringify({ category: 'operation' })],
     })
     expect(await service.organize()).toMatchObject({ scanned: 1, reclassified: 1 })
     const input = modelCalls[0]!.input
@@ -1224,11 +1439,11 @@ describe('organize model inputs and replies', () => {
   })
 
   it('names an empty inventory and refuses a budget too small to hold any text', () => {
-    expect(renderInventory([])).toBe('No categories exist yet; propose a short new category name.')
+    expect(renderInventory([])).toBe('No categories exist yet.')
     expect(renderInventory([{ name: 'Deploy', entryCount: 2 }]))
       .toBe('Existing categories, most-used first:\n- Deploy (2 entries)')
     expect(composeInput('User: hello', [], 4_096))
-      .toBe('User: hello\n\nNo categories exist yet; propose a short new category name.')
+      .toBe('User: hello\n\nNo categories exist yet.')
     expect(headTail('rollback the canary release', Buffer.byteLength(OMISSION_MARKER, 'utf8')))
       .toBe(OMISSION_MARKER)
     expect(headTail('rollback the canary release', -10)).toBe(OMISSION_MARKER)
@@ -1343,7 +1558,7 @@ describe('write validation and stored row limits', () => {
   })
 })
 
-describe('entry provenance and verification', () => {
+describe('entry source and verification', () => {
   it('marks a page-created entry as user-authored and self-verified', async () => {
     const { service } = await harness({ noSessionQuery: true })
     await settle()

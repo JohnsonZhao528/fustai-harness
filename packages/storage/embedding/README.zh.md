@@ -27,7 +27,7 @@ kind: "package-reference"
 
 消费方读取一次 `ctx.embedding.model`，即可知道自己保存的向量出自哪个模型，然后在安排工作之前调用 `status()`：`ready` 表示现在可用，`pending` 给出正在进行的准备步骤，`absent` 表示尚未开始任何准备，需要由别处触发，`failed` 携带机器可读的原因。`embed({ texts, signal })` 返回的 `vectors` 与 `texts` 顺序一致、数量一致，并附带模型名与共享的 `dimensions`。用 `cosineSimilarity(a, b)` 比较已存储的向量，其取值范围为 `[-1, 1]`，任一向量长度为零的模时返回 `0`。
 
-提供者实现 `EmbeddingService`，并以 effect（副作用）形式提供它：`ctx.effect(() => ctx.provide('embedding', service))`。提供者必须在构造时就声明模型身份，即使权重尚未落盘，这样消费方就能把此前存储的向量与将来会产出它的权重对应起来。服务定义把 `EmbeddingModel.revision`、`dimensions`、`license` 与 `quantized` 都设为必填：只有四者齐备，已存储的向量才可解释。
+提供者实现 `EmbeddingService`，并以 effect（副作用）形式提供它：`ctx.effect(() => ctx.provide('embedding', service))`。提供者必须在构造时就声明模型身份，即使权重尚未落盘，这样消费方就能把此前存储的向量与将来会产出它的权重对应起来。服务定义把 `EmbeddingModel.revision`、`dimensions`、`license` 与 `quantized` 都设为必填：只有四者齐备，已存储的向量才可解释。它还声明 `maxInputChars`，即 `embed` 接受的单段文本上限，因此嵌入已存文档的消费方会裁短文本，而不是让整个批次失败。
 
 ```text
 const availability = ctx.embedding.status()

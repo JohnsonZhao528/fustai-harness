@@ -48,7 +48,7 @@ Phase 3 adds semantic recall in two parts, split so that the dependency-free hal
 
 3b adds local embedding with `bge-small-zh-v1.5` (MIT, 512 dimensions; 22.9 MB quantized, 90.5 MB at fp32) through `@huggingface/transformers` (Apache-2.0), running on CPU, with quantized weights as the default because they cost 5 points of hit@1 and 0.026 MRR against fp32 for a quarter of the size. On Node the runtime is `onnxruntime-node` (MIT), since `@huggingface/transformers` exposes no wasm backend outside the browser; it ships all five platform binaries in one 287 MB install with no per-platform packages, publishes no `darwin-x64` binary so Intel macOS stays on 3a, and declares an install script that `strictDepBuilds` denies until `allowBuilds` names it, which leaves pruning unused platform directories to the packaging step. The weight file is not bundled: it downloads into the user data directory on first use, verified against the byte count and sha256 of a checked-in asset manifest and resolved across configured mirror origins because the first download over a single public origin took 830 s for 90 MB, and retrieval falls back to 3a until the file is present or while the device is offline. A `dsh-embedding` capability seam introduces the Service Definition, the local provider, and the knowledge base as consumer; an `embeddings` table stores `{ entryId, model, dimensions, vector, contentHash }` and recomputes only when the content hash or model changes. Ranking becomes `keyword * α + cosine * β` with both coefficients configurable. The same similarity feeds approximate duplicate merging as a suggestion rather than a silent delete, and a fixture set of query-to-entry pairs guards recall quality in a keyless test using a fake provider.
 
-Each embedding row records the model name, version, license, and download date, so an index can state its provenance later. Changing the model re-embeds without a schema change, which is why a weak Phase 0 measurement changes only the model choice.
+Each embedding row records the model name, version, license, and download date, so an index can name the model that produced it later. Changing the model re-embeds without a schema change, which is why a weak Phase 0 measurement changes only the model choice.
 
 Phase 4 adds `source`, `lastVerifiedAt`, and `confidence` to entries, orders competing entries on the same subject by source authority and last verification, marks possibly superseded memories at injection time, and adds a "still correct / no longer valid" control that updates `lastVerifiedAt` or deletes the entry.
 
@@ -62,9 +62,9 @@ Scope assignment is decided by the Host, not by the model. Content kind selects 
 
 Workspace scope is not the same as project scope, and this work does not pretend otherwise. A user with a single workspace directory gets no isolation at all, because every project fact stays in that one scope while every entry outside it is global. Entries therefore carry an optional `projectId` alongside `scope`, resolved from the session `cwd` when it identifies a repository and otherwise left unset, and project facts prefer it: two repositories open from the same workspace stay separated, and a fact with no identifiable project falls back to workspace scope with the limitation stated in the client rather than implied away.
 
-Conflict detection does not wait for Phase 3. At write time, entries in the same scope are flagged as a possible supersession when their normalized titles match, their tags overlap, or their token Jaccard similarity exceeds `conflictSimilarity`. Search and injection order a flagged group by `updatedAt`, and an injected item carries its date so the model can prefer the newer statement. Phase 3 replaces the heuristic with cosine similarity and Phase 4 adds user-confirmed `lastVerifiedAt`; neither is required for the ordering to work.
+Conflict detection does not wait for Phase 3. At write time, entries in the same scope are flagged as a possible supersession when their normalized titles match, their tags overlap, or their token Jaccard similarity exceeds `conflictSimilarity`. Search and injection order a flagged group by confidence first — a user confirmation outranks recency — and by `updatedAt` second, and an injected item carries its date so the model can prefer the newer statement. Phase 3 replaces the heuristic with cosine similarity and Phase 4 turns a user confirmation into that confidence; neither is required for the ordering to work.
 
-Capture is auditable. `KnowledgeBaseOrganizeResult` reports `skipped` with each session's title and reason, `redacted`, `degraded`, and `deferred`, and the client lists skipped sessions with a capture-now action, so a wrong `remember: false` is recoverable rather than invisible. An asynchronous write publishes a change notification, so a capture appears without a manual reload.
+Capture is auditable. `KnowledgeBaseOrganizeResult` reports `skipped` with each session's title and reason, `redacted`, `degraded`, and `deferred`, and the client lists the skipped sessions a person can still act on — a log read failure or one whose automatic attempts ran out — offering capture-now for the latter, so a wrong `remember: false` is recoverable rather than invisible. An asynchronous capture publishes a change notification when it creates an entry, so the page sees it without a manual reload.
 
 Gain is balanced by giving every phase an independently perceptible outcome: Phase 1 adds browsing and category-scoped questions, Phase 2 adds automated recall and continuous supply, Phase 3a adds alias recall and model reranking without a new dependency, Phase 3b adds paraphrase recall and approximate duplicate merging, and Phase 4 resolves superseded preferences. No phase is a prerequisite for another phase's usefulness.
 
@@ -76,13 +76,13 @@ No environment ends up with a feature that either fails or silently does nothing
 | --- | --- | --- | --- |
 | `web-app` (Web and desktop GUI) | Startup pass, `turn/end` capture, manual organize | Model-created categories | Keyword, category filter, vectors, automated recall |
 | `headless` | Startup pass, `turn/end` capture | Model-created categories | Keyword, category filter, vectors, tool-driven search |
-| No session access for the service | Startup pass only, on a schedule | Unchanged | Unchanged |
+| No session access for the service | No capture and no adoption; entries come from the page only | Model-created categories over existing entries | Unchanged |
 | No `organizeModel` | Explicit remember and manual creation only | Manual categories; no model naming | Unchanged |
 | Embedding model not yet downloaded | Unchanged | Unchanged | Alias and keyword ranking with reranking |
 | Embedding runtime unsupported on the platform | Unchanged | Unchanged | Alias and keyword ranking with reranking |
 | Quota exhausted | Queue retains pending sessions, client shows the count | Unchanged | Unchanged |
 | Offline | Queue retains pending sessions | Unchanged | Alias and keyword ranking; a downloaded model still embeds |
-| Two processes on one store | Process-local serial queue plus a store-level lock | Serialized | Read-only |
+| Two processes on one store | A process-local `capturing` guard; a concurrent pass returns without work, and the store does not serialize writes | Unchanged | Unchanged |
 | Older client on the same service | Unchanged | Custom categories render as their id | Unchanged |
 
 Automated recall is the only row that carries cross-package cost: it must be absent, not degraded, when the session service cannot record its injection.
@@ -93,9 +93,9 @@ Phase 1 and Phase 2 share one storage version bump (`version: 2`, `compatibleVer
 
 The version bump also changes the unit layout from one whole document to `per-record`. A compatibility declaration alone does not reach version-1 data, because the `single` layout reads an exact version; only the `per-record` layout carries the legacy whole-unit bootstrap that reads the old document into the new records. The seeded six categories cover the distinct `category` values that document holds, so the bootstrap needs no separate backfill pass for them. The SQLite backend reads an exact version and implements no compatible-version path, so a version-1 SQLite unit fails loudly rather than upgrading; the JSON backend is the shipped default, and the SQLite path is a stated limitation until that backend grows the same migration.
 
-Seed `categories` with the six seeded ids, which cover every `category` value the previous schema allowed, so old clients and old entries still resolve. Backfill `source` and `originSessionIds` on existing entries and leave `projectId` unset, since the originating repository is not recoverable. Adopt existing conversation-tagged entries into `captures` with their current digest so the first startup pass does not re-import every historical session and duplicate them.
+Seed `categories` with the six seeded ids, which cover every `category` value the previous schema allowed, so old clients and old entries still resolve. `source` needs no write backfill: it is derived at read time as `capture` when the entry carries the `conversation` tag and `user` otherwise. `originSessionIds` is not recoverable, because a version-1 entry records the tag and not the session id, so adoption keys only entries that already carry the field; an older conversation entry joins no capture record and the next pass deduplicates it only by its exact `category, scope, title, content` tuple. `projectId` stays unset, since the originating repository is not recoverable.
 
-Adoption is idempotent and precedes the first capture pass, otherwise the upgrade itself would produce the duplicates the feature exists to prevent.
+Adoption is idempotent and precedes the first capture pass, so a conversation whose entries carry their origin session is not re-imported by the upgrade itself.
 
 ## Alternatives considered
 
@@ -115,14 +115,14 @@ Adoption is idempotent and precedes the first capture pass, otherwise the upgrad
 
 ## Testing
 
-Every store, capture, retrieval, upgrade, and client behaviour below is pinned by a keyless test: `packages/storage/knowledge-base/tests/` (`service`, `capture`, `scope`, `search`, `rerank`, `embed`, `loader-composition`), `packages/storage/embedding/tests/`, `packages/storage/embedding-onnx/tests/` (`model`, `recall`, `installer`, `download-error`, `model-sources`, `plugin`, `real-weights`), `packages/storage/tool-knowledge-search/tests/index.spec.ts`, and `packages/client/ui-knowledge-base/tests/`.
+Every store, capture, retrieval, upgrade, and client behaviour below is pinned by a keyless test: `packages/storage/knowledge-base/tests/` (`service`, `scope`, `search`, `rerank`, `embed`, `loader-composition`), `packages/storage/embedding/tests/`, `packages/storage/embedding-onnx/tests/` (`model`, `recall`, `installer`, `download-error`, `model-sources`, `plugin`, `real-weights`), `packages/storage/tool-knowledge-search/tests/index.spec.ts`, and `packages/client/ui-knowledge-base/tests/`.
 
 - Re-running a capture pass over unchanged sessions writes nothing and makes no model request; appending a turn updates the existing entry rather than creating a second one.
 - A conversation containing a preference, a procedure, and a project fact produces up to `maxItemsPerSession` entries with distinct categories, and a later capture does not overwrite a field the user edited.
 - Renaming an entry and then capturing the same session again updates that entry through its `slot` rather than creating a second one, and the client still shows what the row came from.
 - Aliases stay within `maxAliases` per entry, and a broad term that is related rather than equivalent does not pull an unrelated entry into the top results.
 - A deleted entry is not recreated by any trigger, and a session that exceeds `maxAttempts` stops being retried with a recorded reason.
-- An upgrade from the previous storage version seeds categories, adopts existing conversation entries, and leaves the entry count unchanged after the first startup pass.
+- An upgrade from the previous storage version seeds categories, adopts conversation entries that carry `originSessionIds`, and leaves the entry count unchanged after the first startup pass; a conversation entry written before that field existed joins no capture record and is deduplicated only by its exact text.
 - Category reuse, merge, and rename leave exactly one record per normalized name, and no entry references a missing category.
 - Search returns the category inventory, honors a `categories` argument, and a paraphrase query reaches an entry through aliases under 3a and through cosine similarity under 3b while literal matching misses it; with the model absent, the same query degrades to keyword results without an error.
 - A missing or mismatched weight file leaves retrieval on 3a, downloads only when enabled, and never blocks a search; an offline device with a cached model still embeds.
@@ -131,9 +131,9 @@ Every store, capture, retrieval, upgrade, and client behaviour below is pinned b
 - Redaction prevents a credential-shaped string from reaching storage, and a disabled `capture.enabled` reads no session and creates no entry.
 - A model-suggested global scope does not apply to a project fact, a stated user preference becomes global, and the stored reason lets the client show why.
 - Two repositories open from one workspace keep their project facts separate through `projectId`; a fact with no identifiable project stays in the workspace scope and the client states the reduced isolation rather than implying it.
-- Two entries on the same subject in one scope are ordered by `updatedAt` at search and injection, and an injected item carries its date; the same holds with no embedding provider present.
+- Two entries on the same subject in one scope are ordered by confidence first and `updatedAt` second at search and injection, and an injected item carries its date; the same holds with no embedding provider present.
 - A skipped session appears with its title and reason and can be captured on demand, and a capture written asynchronously becomes visible without a manual reload.
-- Storage version updates are recorded under `docs/persistence-changes/` with the required persistence-type acknowledgement, and package READMEs plus JSDoc state the new fields, triggers, and configuration in both languages.
+- The session-format change this work introduced — the capture, recall, and rerank message source kinds — is recorded under `docs/persistence-changes/` with the required persistence-type acknowledgement, while the storage-domain version bump that adds tables is recorded in the upgrade guide; package READMEs plus JSDoc state the new fields, triggers, and configuration in both languages.
 
 ## Consequences
 

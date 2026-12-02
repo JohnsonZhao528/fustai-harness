@@ -61,6 +61,17 @@ export function encodeScope(scope: KnowledgeBaseScope): string {
 }
 
 /**
+ * Build the project scope a working directory owns when no workspace registry
+ * entry matches it. The directory doubles as the workspace id, so conversations
+ * captured from an unregistered folder still share one memory group.
+ * @param directory - Non-empty directory the session ran in.
+ * @returns The project scope keyed by that directory.
+ */
+export function directoryScope(directory: string): KnowledgeBaseScope {
+  return { kind: 'project', workspaceId: brandWorkspaceId(directory) }
+}
+
+/**
  * Validate a request scope and brand its workspace id.
  * @param value - Scope carried by a create or update request; absent means user level.
  * @returns The resolved scope, or `undefined` when a project scope names an empty workspace id.

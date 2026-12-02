@@ -13,6 +13,7 @@ import {
 import { USER_SCOPE } from '../src/scope.ts'
 import {
   entrySeed,
+  FAKE_EMBEDDING_MAX_INPUT_CHARS,
   harness,
   settle,
   type KnowledgeBaseEmbeddingSeed,
@@ -29,6 +30,9 @@ const MODEL: EmbeddingModel = {
   license: 'MIT',
   quantized: false,
 }
+
+/** Longest embedding input the fake provider accepts. */
+const MAX_INPUT = FAKE_EMBEDDING_MAX_INPUT_CHARS
 
 /** Query vector for every search test: cosine with `unit(s)` is exactly `s`. */
 const QUERY_AXIS: EmbeddingVector = [1, 0, 0]
@@ -77,7 +81,7 @@ interface VectorSpec {
 /** Row that matches `entry`'s current text, so a startup pass skips it. */
 function rowOf(entry: StoredKnowledgeBaseEntry, vector: EmbeddingVector): StoredKnowledgeBaseEmbedding {
   return embeddingRow(
-    { id: entry.id, contentHash: embeddingContentHash(embeddingInput(entry)) },
+    { id: entry.id, contentHash: embeddingContentHash(embeddingInput(entry, MAX_INPUT)) },
     MODEL,
     vector,
     7,
@@ -127,16 +131,21 @@ const QUERY_ONLY = { vectors: { [QUERY]: QUERY_AXIS } }
 
 describe('embedding input, rows, and staleness', () => {
   it('embeds the title and body as one text', () => {
-    expect(embeddingInput({ title: 'Pooler rule', content: 'Retry twice.' })).toBe('Pooler rule\nRetry twice.')
+    expect(embeddingInput({ title: 'Pooler rule', content: 'Retry twice.' }, MAX_INPUT)).toBe('Pooler rule\nRetry twice.')
+  })
+
+  it('cuts the text to the provider input limit without splitting a surrogate pair', () => {
+    expect(embeddingInput({ title: 'T', content: 'abcdef' }, 4)).toBe('T\nab')
+    expect(embeddingInput({ title: 'T', content: '😀' }, 3)).toBe('T\n')
   })
 
   it('digests that text with sha256 and notices a one-character edit', () => {
-    const text = embeddingInput({ title: 'Pooler rule', content: 'Retry twice.' })
+    const text = embeddingInput({ title: 'Pooler rule', content: 'Retry twice.' }, MAX_INPUT)
     expect(embeddingContentHash(text)).toBe(createHash('sha256').update(text, 'utf8').digest('hex'))
     expect(embeddingContentHash(`${text}!`)).not.toBe(embeddingContentHash(text))
   })
 
-  it('records provenance beside a copied vector', () => {
+  it('records the model identity beside a copied vector', () => {
     const source: number[] = [1, 0, 0]
     const row = embeddingRow({ id: 'e1', contentHash: 'hash-1' }, MODEL, source, 1234)
     source[0] = 9
@@ -181,6 +190,7 @@ describe('query similarities', () => {
       [near, missing, stale, opposed, misshapen],
       rows,
       MODEL,
+      MAX_INPUT,
     )
     expect([...similarities.keys()]).toEqual(['near', 'opposed'])
     expect(similarities.get('near')).toBe(0.8)
@@ -345,12 +355,10 @@ describe('semantic search', () => {
     expect(disabled.embedding?.calls).toEqual([])
   })
 
-  it('does not embed while the model is absent, pending, or failed', async () => {
+  it('does not embed while the model is absent or failed', async () => {
     const specs: readonly VectorSpec[] = [{ ...LITERAL, vector: unit(0.9) }]
-    for (const state of ['absent', 'pending', 'failed'] as const) {
-      const status = state === 'pending'
-        ? { state, step: 'downloading weights' }
-        : state === 'failed' ? { state, reason: 'no onnxruntime' } : { state }
+    for (const state of ['absent', 'failed'] as const) {
+      const status = state === 'failed' ? { state, reason: 'no onnxruntime' } : { state }
       const mounted = await harness({
         seed: vectorFixture(specs).seed,
         embedding: { status, ...QUERY_ONLY },
@@ -362,6 +370,21 @@ describe('semantic search', () => {
       expect(embeddingWarnings(mounted)).toEqual([])
       expect(await mounted.readTable('embeddings')).toEqual({})
     }
+  })
+
+  it('backfills through a pending provider, whose embed joins the download in flight', async () => {
+    const entry = entrySeed({ ...LITERAL })
+    const scope = await harness({
+      seed: [entrySeedRow(entry)],
+      embedding: {
+        status: { state: 'pending', step: 'downloading weights' },
+        vectors: { [embeddingInput(entry, MAX_INPUT)]: unit(0.9) },
+      },
+      noSessionQuery: true,
+    })
+    await settle()
+    expect(scope.embedding?.calls.map(call => call.texts)).toEqual([[embeddingInput(entry, MAX_INPUT)]])
+    expect(Object.keys(await scope.readTable('embeddings'))).toEqual(['literal'])
   })
 
   it('keeps the keyword order and warns once when the provider rejects', async () => {
@@ -428,7 +451,7 @@ describe('backfill and the write path', () => {
       seed: specs.map(spec => entrySeedRow(entrySeed({ id: spec.id, title: spec.title, content: spec.content }))),
       embedding: {
         vectors: Object.fromEntries(specs.map(spec => [
-          embeddingInput({ title: spec.title, content: spec.content }),
+          embeddingInput({ title: spec.title, content: spec.content }, MAX_INPUT),
           spec.vector,
         ])),
       },
@@ -446,18 +469,45 @@ describe('backfill and the write path', () => {
       license: 'MIT',
       dimensions: 3,
       vector: unit(0.9),
-      contentHash: embeddingContentHash(embeddingInput({ title: 'Pooler rule', content: 'Retry twice.' })),
+      contentHash: embeddingContentHash(embeddingInput({ title: 'Pooler rule', content: 'Retry twice.' }, MAX_INPUT)),
       embeddedAt: 0,
     })
     expect(first?.embeddedAt).toBeGreaterThan(0)
     expect(scope.embedding?.calls.map(call => call.texts)).toEqual([
-      specs.map(spec => embeddingInput({ title: spec.title, content: spec.content })),
+      specs.map(spec => embeddingInput({ title: spec.title, content: spec.content }, MAX_INPUT)),
     ])
 
     const organized = await scope.service.organize()
     expect(organized.entriesCreated).toBe(0)
     expect(scope.embedding?.calls.length).toBe(1)
     expect(await scope.readTable('embeddings')).toEqual(rows)
+  })
+
+  it('still backfills when the startup capture pass fails', async () => {
+    const entry = entrySeed({ ...LITERAL })
+    const scope = await harness({
+      config: { provider: 'p', model: 'm' },
+      seed: [entrySeedRow(entry)],
+      sessionListFails: true,
+      embedding: { vectors: { [embeddingInput(entry, MAX_INPUT)]: unit(0.9) } },
+    })
+    await settle()
+    expect(scope.warnings.some(text => text.includes('automatic organization failed'))).toBe(true)
+    expect(Object.keys(await scope.readTable('embeddings'))).toEqual(['literal'])
+  })
+
+  it('logs a startup backfill that could not write its rows', async () => {
+    const entry = entrySeed({ ...LITERAL })
+    const scope = await harness({
+      seed: [entrySeedRow(entry)],
+      noSessionQuery: true,
+      failWritesAfterSeed: 1,
+      embedding: { vectors: { [embeddingInput(entry, MAX_INPUT)]: unit(0.9) } },
+    })
+    await settle()
+    expect(scope.warnings.join('\n')).toContain(
+      'automatic embedding backfill failed: Error: injected write failure',
+    )
   })
 
   it('batches a large index into fixed-size calls', async () => {
@@ -493,11 +543,11 @@ describe('backfill and the write path', () => {
     })
     expect(updated.ok).toBe(true)
     expect(scope.embedding?.calls.map(call => call.texts)).toEqual([[
-      embeddingInput({ title: 'Pooler rule', content: 'Retry three times.' }),
+      embeddingInput({ title: 'Pooler rule', content: 'Retry three times.' }, MAX_INPUT),
     ]])
     const rows = await scope.readTable<StoredKnowledgeBaseEmbedding>('embeddings')
     expect(rows.e1?.contentHash).toBe(
-      embeddingContentHash(embeddingInput({ title: 'Pooler rule', content: 'Retry three times.' })),
+      embeddingContentHash(embeddingInput({ title: 'Pooler rule', content: 'Retry three times.' }, MAX_INPUT)),
     )
     expect(rows.e2?.contentHash).toBe(seedEmbeddings[1]?.[1].contentHash)
   })
@@ -509,7 +559,7 @@ describe('backfill and the write path', () => {
       const scope = await harness({
         seed: [entrySeedRow(entry)],
         seedEmbeddings: [[entry.id, { ...rowOf(entry, unit(0.9)), ...stamped }]],
-        embedding: { vectors: { [embeddingInput(entry)]: unit(0.9) } },
+        embedding: { vectors: { [embeddingInput(entry, MAX_INPUT)]: unit(0.9) } },
         noSessionQuery: true,
       })
       await settle()

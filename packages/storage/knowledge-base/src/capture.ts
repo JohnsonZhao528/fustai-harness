@@ -14,6 +14,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { MAX_CATEGORY_NAME_LENGTH } from './categories.ts'
 import {
+  CATEGORY_RULE,
   composeHeadTailInput,
   modelText,
   parseJsonObject,
@@ -222,9 +223,7 @@ function captureSystem(maxItems: number, maxAliases: number): string {
     + 'for a fact not captured yet. '
     + '"title" is a concise self-contained name of at most 120 characters. '
     + '"content" states the durable fact in at most 500 characters. '
-    + `"category" is a category display name of at most ${MAX_CATEGORY_NAME_LENGTH} characters. `
-    + 'Reuse an existing category name verbatim whenever one fits; propose a new short category name '
-    + 'only when none does. '
+    + `${CATEGORY_RULE} `
     + '"tags" holds at most 5 short tags. '
     + `"aliases" holds at most ${maxAliases} alternative names, synonyms, or keywords that name `
     + 'exactly the same fact — the words a later search might use instead, such as the tool name for '

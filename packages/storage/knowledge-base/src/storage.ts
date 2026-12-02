@@ -95,7 +95,8 @@ export type StoredCaptureSlot = z.infer<typeof captureSlotSchema>
  * One entry's dense vector for the model that produced it, keyed by entry id so
  * an entry holds at most one current row. `contentHash` is the SHA-256 of the
  * text the vector was computed from, and `model`, `revision`, `license` and
- * `dimensions` name the producer, which lets an index state its provenance.
+ * `dimensions` name the producer, which lets an index name the model that
+ * produced the vector.
  * A row is reusable only while the entry's text hash and the provider's model
  * identity both match it, so only those changes cost an inference. Rows written
  * by an older model stay readable until a later pass replaces them, which is
@@ -112,7 +113,7 @@ const embeddingSchema = z.object({
   embeddedAt: z.number().int(),
 })
 
-/** Entry vector and its provenance as persisted. */
+/** Entry vector and the model identity persisted with it. */
 export type StoredKnowledgeBaseEmbedding = z.infer<typeof embeddingSchema>
 
 /** Capture bookkeeping for one conversation, keyed by session id. */
@@ -140,7 +141,11 @@ const captureSchema = z.object({
 /** Capture bookkeeping as persisted. */
 export type StoredCapture = z.infer<typeof captureSchema>
 
-/** One model-call budget window, keyed by `hour:<epoch-hour>` or `day:<epoch-day>`. */
+/**
+ * One model-call budget window, keyed by `hour-<epoch-hour>` or
+ * `day-<epoch-day>`. The separator is `-` rather than `:` because a key becomes
+ * a file name in the `per-record` layout, which only accepts `[a-zA-Z0-9_-]`.
+ */
 const captureUsageSchema = z.object({
   /** Window key the counter belongs to. */
   key: z.string(),
@@ -166,7 +171,8 @@ export type StoredCaptureUsage = z.infer<typeof captureUsageSchema>
  * stored the whole unit as one document, bootstrap once into this version.
  * `embeddings` joins version 2 without a bump: it adds a table without changing
  * what any stored record means, and an entry with no vector row is a valid
- * state the service handles by ranking on keywords alone. The provenance fields
+ * state the service handles by ranking on keywords alone. The source and
+ * model-identity fields
  * `source`, `lastVerifiedAt`, `projectId`, `scopeReason`, and `originSessionIds`
  * join version 2 the same way: each is optional, a record without them is a
  * valid state, and an older reader that ignores them still reads every other

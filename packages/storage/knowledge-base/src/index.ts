@@ -32,7 +32,7 @@ import {
   embeddingRow,
   querySimilarities,
 } from './embedding.ts'
-import { classifyEntry, type CategoryInventoryItem, type OrganizeModel } from './organize.ts'
+import { classifyEntry, consolidateCategoryNames, type CategoryInventoryItem, type OrganizeModel } from './organize.ts'
 import {
   buildConversationView,
   planCapture,
@@ -51,7 +51,14 @@ import {
   normalizeCategoryName,
   SEEDED_KNOWLEDGE_BASE_CATEGORIES,
 } from './categories.ts'
-import { encodeScope, parseScope, resolveScope, USER_SCOPE, type KnowledgeBaseScope } from './scope.ts'
+import {
+  directoryScope,
+  encodeScope,
+  parseScope,
+  resolveScope,
+  USER_SCOPE,
+  type KnowledgeBaseScope,
+} from './scope.ts'
 import {
   type KnowledgeBaseCaptureRequest,
   type KnowledgeBaseCaptureResult,
@@ -105,7 +112,7 @@ const MAX_TAGS = 20
 /** Maximum length of one tag. */
 const MAX_TAG_LENGTH = 40
 
-/** Maximum number of model-written aliases kept per entry. */
+/** Hard ceiling on model-written aliases stored per entry; a capture pass applies the configured `maxAliases` below it. */
 const MAX_ALIASES = 8
 
 /** Most recent sessions one startup or explicit pass inspects. */
@@ -173,12 +180,22 @@ export interface Config {
   readonly model?: string
   /** Maximum UTF-8 bytes in one organize or capture model input. @default 24000 */
   readonly maxInputBytes?: number
-  /** Output-token cap for one organize or capture model call. @default 1024 */
+  /**
+   * Output-token cap for one organize or capture model call. A capture reply
+   * carries several items of up to 500 characters, so the cap must cover the
+   * whole JSON document; truncation is an unparseable reply. @default 4096
+   */
   readonly maxOutputTokens?: number
   /** End-to-end deadline in milliseconds for one organize or capture model call. @default 60000 */
   readonly timeoutMs?: number
   /** Most legacy entries one organize pass may reclassify. @default 50 */
   readonly maxReclassifyPerPass?: number
+  /**
+   * Most categories an organize pass may leave in use. A model may name a new
+   * category only while the set stays under this limit, and a set above it is
+   * folded down to it. @default 8
+   */
+  readonly maxCategories?: number
   /**
    * Inject the best knowledge base matches for the current input before a turn
    * begins. Off by default: the injection spends context on every turn, and a
@@ -247,6 +264,18 @@ interface CaptureTargets {
   readonly limit: number
   /** Re-judge every named conversation even when its content digest is unchanged. */
   readonly force?: boolean | undefined
+  /**
+   * A person asked for this pass now, so the hourly and daily caps only record
+   * the spend instead of deferring work.
+   */
+  readonly explicit?: boolean | undefined
+  /**
+   * Leave a conversation this service already handled successfully out of the
+   * pass without reading its transcript, so repeated organize passes cost nothing
+   * on unchanged history. A conversation whose last attempt failed, or which was
+   * suppressed as too short, is still read and retried.
+   */
+  readonly skipHandled?: boolean | undefined
 }
 
 /** Resolved capture behavior; present only when the organize model is configured. */
@@ -306,9 +335,10 @@ export class KnowledgeBaseService extends TypertRemoteService {
     provider: z.string(),
     model: z.string(),
     maxInputBytes: z.number().step(1).min(256).max(1_000_000).default(24_000),
-    maxOutputTokens: z.number().step(1).min(64).max(8_192).default(1_024),
+    maxOutputTokens: z.number().step(1).min(64).max(8_192).default(4_096),
     timeoutMs: z.number().step(1).min(1_000).max(MAX_TIMER_DELAY_MS).default(60_000),
     maxReclassifyPerPass: z.number().step(1).min(1).max(1_000).default(50),
+    maxCategories: z.number().step(1).min(2).max(100).default(8),
     autoRecall: z.boolean().default(false),
     recallLimit: z.number().step(1).min(1).max(20).default(3),
     recallCandidates: z.number().step(1).min(1).max(100).default(12),
@@ -335,6 +365,9 @@ export class KnowledgeBaseService extends TypertRemoteService {
 
   /** Resolved capture behavior, or `undefined` without an organize model. */
   private readonly capture: CaptureSettings | undefined
+
+  /** Most categories the model may keep in use. */
+  private readonly maxCategories: number
 
   /** Resolved automatic recall behavior. */
   private readonly recall: RecallSettings
@@ -377,6 +410,7 @@ export class KnowledgeBaseService extends TypertRemoteService {
         maxReclassifyPerPass: resolved.maxReclassifyPerPass,
       }
       : undefined
+    this.maxCategories = resolved.maxCategories
     this.capture = this.organizeModel === undefined
       ? undefined
       : {
@@ -418,13 +452,19 @@ export class KnowledgeBaseService extends TypertRemoteService {
       })
     void this.ready
       .then(async (domain) => {
-        await this.organizeDomain(domain)
-        await this.adoptConversationCaptures(domain)
-        await this.captureSessions(domain, { limit: MAX_CAPTURED_SESSIONS })
+        try {
+          await this.organizeDomain(domain)
+          await this.adoptConversationCaptures(domain)
+          await this.captureSessions(domain, { limit: MAX_CAPTURED_SESSIONS })
+        } catch (error: unknown) {
+          ctx.logger.warn(`knowledge-base: automatic organization failed: ${String(error)}`)
+        }
+        // Vectors are what semantic search needs, so a capture failure above must
+        // not be the reason a first backfill never runs.
         await this.backfillEmbeddings(domain)
       })
       .catch((error: unknown) => {
-        ctx.logger.warn(`knowledge-base: automatic organization failed: ${String(error)}`)
+        ctx.logger.warn(`knowledge-base: automatic embedding backfill failed: ${String(error)}`)
       })
     const capture = this.capture
     if (capture !== undefined) {
@@ -518,7 +558,7 @@ export class KnowledgeBaseService extends TypertRemoteService {
       }
       return {
         ...this.ranking,
-        similarities: querySimilarities(vector, stored, rows, identity.model),
+        similarities: querySimilarities(vector, stored, rows, identity.model, identity.provider.maxInputChars),
       }
     } catch (error: unknown) {
       this.ctx.logger.warn(`knowledge-base: query embedding failed: ${String(error)}`)
@@ -542,21 +582,39 @@ export class KnowledgeBaseService extends TypertRemoteService {
   }
 
   /**
+   * Provider a backfill may use before it reports ready. Startup runs milliseconds
+   * after the local provider mounts, while its weights are still downloading, and
+   * that provider's `embed` joins the preparation already in flight, so waiting is
+   * what keeps the race from dropping every vector. `search` keeps using
+   * {@link embeddingProvider}, because a keystroke must not wait for weights.
+   * @returns Provider plus the model it will serve, or `undefined` when no
+   * provider is mounted or it reported a failure that no call can fix.
+   */
+  private backfillIdentity(): EmbeddingIdentity | undefined {
+    const provider = this.ctx.get('embedding')
+    if (provider === undefined) return undefined
+    const availability = provider.status()
+    if (availability.state === 'absent' || availability.state === 'failed') return undefined
+    return { provider, model: availability.state === 'ready' ? availability.model : provider.model }
+  }
+
+  /**
    * Embed every entry with no vector row, or with one the current model did not
    * produce, in batches. Runs once after the startup organization pass, and again
    * on an explicit organize pass; it is the only pass that can spend many calls.
    * A batch that fails is logged and skipped, so one bad entry cannot stall the
-   * rest, and unchanged entries cost nothing.
+   * rest, and unchanged entries cost nothing. A pending provider is waited for
+   * rather than skipped, so a slow first download still yields vectors.
    * @param domain - Open knowledge base domain.
    * @returns Resolves once every batch has been attempted.
    */
   private async backfillEmbeddings(domain: Domain<typeof knowledgeBaseDomain>): Promise<void> {
-    const identity = this.embeddingProvider()
+    const identity = this.backfillIdentity()
     if (identity === undefined) return
     const table = domain.table('embeddings')
     const targets: EmbeddingTarget[] = []
     for (const [, stored] of [...domain.table('entries').entries()]) {
-      const text = embeddingInput(stored)
+      const text = embeddingInput(stored, identity.provider.maxInputChars)
       const contentHash = embeddingContentHash(text)
       const row = table.get(stored.id)
       if (row !== undefined && !embeddingIsStale(row, identity.model, contentHash)) continue
@@ -641,7 +699,7 @@ export class KnowledgeBaseService extends TypertRemoteService {
   ): Promise<void> {
     const identity = this.embeddingProvider()
     if (identity === undefined) return
-    const text = embeddingInput(entry)
+    const text = embeddingInput(entry, identity.provider.maxInputChars)
     const contentHash = embeddingContentHash(text)
     const row = domain.table('embeddings').get(entry.id)
     if (row !== undefined && !embeddingIsStale(row, identity.model, contentHash)) return
@@ -863,23 +921,31 @@ export class KnowledgeBaseService extends TypertRemoteService {
 
   /**
    * Capture recent conversations and normalize stored entries now: extract
-   * durable facts from conversations whose content changed, fill missing
-   * categories, clean tags, and remove entries that duplicate another entry's
-   * category, scope, title, and body.
+   * durable facts from conversations this pass has never captured, re-derive
+   * entries still filed under the default category, fold a category set above
+   * `maxCategories` down to that limit, clean tags, and remove entries
+   * that duplicate another entry's category, scope, title, and body. A person
+   * asked for this pass, so it skips an already captured conversation without
+   * reading its transcript and ignores the automatic per-hour call cap.
    * @returns Counts describing the pass.
    */
   @Remote('organize')
   async organize(): Promise<KnowledgeBaseOrganizeResult> {
     const domain = await this.ready
-    const capture = await this.captureSessions(domain, { limit: MAX_CAPTURED_SESSIONS })
+    const capture = await this.captureSessions(domain, {
+      limit: MAX_SCANNED_SESSIONS,
+      explicit: true,
+      skipHandled: true,
+    })
     const reclassified = await this.reclassifyEntries(domain)
+    const consolidated = await this.consolidateCategories(domain)
     const organized = await this.organizeDomain(domain)
     await this.backfillEmbeddings(domain)
     if (this.organizeModel !== undefined) {
       this.ctx.logger.info(
         `knowledge-base: organize pass used ${this.organizeModel.provider}/${this.organizeModel.model}: `
         + `${capture.captured} captured, ${capture.created} entries, ${capture.redacted} redacted, `
-        + `${capture.failed} failed, ${reclassified} reclassified`,
+        + `${capture.failed} failed, ${reclassified} reclassified, ${consolidated} categories merged`,
       )
     }
     return {
@@ -891,6 +957,7 @@ export class KnowledgeBaseService extends TypertRemoteService {
       degraded: capture.failed,
       redacted: capture.redacted,
       reclassified,
+      consolidated,
     }
   }
 
@@ -927,8 +994,8 @@ export class KnowledgeBaseService extends TypertRemoteService {
     return this.captureSessions(
       domain,
       sessionId === undefined
-        ? { limit: MAX_CAPTURED_SESSIONS, force }
-        : { sessionIds: [sessionId], limit: 1, force },
+        ? { limit: MAX_SCANNED_SESSIONS, force, explicit: true }
+        : { sessionIds: [sessionId], limit: 1, force, explicit: true },
     )
   }
 
@@ -1005,10 +1072,22 @@ export class KnowledgeBaseService extends TypertRemoteService {
       const records = await this.selectCaptureRecords(query, settings, targets)
       if (records.length === 0) return result
       await this.pruneCaptureUsage(domain)
-      const titles = await this.readSessionTitles(query, records)
       const captures = domain.table('captures')
+      // A person-requested organize pass leaves out conversations that were
+      // already handled: reading a transcript is the expensive part, and an
+      // unchanged conversation would only confirm the digest it stored. A failed
+      // or suppressed conversation is still revisited.
+      const pending = targets.skipHandled === true
+        ? records.filter((record) => {
+          const previous = captures.get(record.header.id)
+          return previous === undefined || previous.suppressed || previous.lastError !== ''
+        })
+        : records
+      result.unchanged += records.length - pending.length
+      if (pending.length === 0) return result
+      const titles = await this.readSessionTitles(query, pending)
       let spent = 0
-      for (const record of records) {
+      for (const record of pending) {
         const sessionId = record.header.id
         const storedTitle = titles.get(sessionId) ?? ''
         if (spent >= targets.limit) {
@@ -1016,29 +1095,42 @@ export class KnowledgeBaseService extends TypertRemoteService {
           result.deferred += 1
           continue
         }
+        const previous = captures.get(sessionId)
         let view: ConversationView
         try {
           view = buildConversationView((await query.readSession(sessionId)).events)
         } catch (error: unknown) {
           this.ctx.logger.warn(`knowledge-base: cannot read session ${sessionId}: ${String(error)}`)
-          result.skipped.push({ sessionId, title: storedTitle, reason: 'its log could not be read' })
+          result.skipped.push({
+            sessionId,
+            title: storedTitle,
+            code: 'unreadable',
+            reason: 'its log could not be read',
+          })
           continue
         }
         if (view.transcript === '') {
-          result.skipped.push({ sessionId, title: storedTitle, reason: 'it holds no user text' })
+          result.skipped.push({
+            sessionId,
+            title: storedTitle,
+            code: 'no-user-text',
+            reason: 'it holds no user text',
+          })
           continue
         }
-        const previous = captures.get(sessionId)
         const fresh = previous !== undefined && previous.digest === view.digest
         const forced = targets.force === true
         if (!forced && fresh && (previous.suppressed || previous.lastError === '')) {
           result.unchanged += 1
           continue
         }
-        if (!forced && fresh && previous.attempts >= settings.maxAttempts) {
+        // A person-requested pass retries a conversation whose automatic
+        // attempts ran out; automatic passes leave it until its text changes.
+        if (!forced && targets.explicit !== true && fresh && previous.attempts >= settings.maxAttempts) {
           result.skipped.push({
             sessionId,
             title: storedTitle,
+            code: 'failed-too-often',
             reason: `capture failed ${previous.attempts} times; it is retried once the conversation changes`,
           })
           continue
@@ -1058,13 +1150,14 @@ export class KnowledgeBaseService extends TypertRemoteService {
           result.skipped.push({
             sessionId,
             title: storedTitle,
+            code: view.hasAssistantText ? 'too-short' : 'no-assistant-reply',
             reason: view.hasAssistantText
               ? `it holds less than ${settings.minChars} characters of user text`
               : 'no assistant reply was recorded',
           })
           continue
         }
-        if (!await this.consumeCaptureBudget(domain, settings)) {
+        if (!await this.consumeCaptureBudget(domain, settings, targets.explicit !== true)) {
           this.captureQueue.add(sessionId)
           result.deferred += 1
           continue
@@ -1079,7 +1172,15 @@ export class KnowledgeBaseService extends TypertRemoteService {
             maxItems: settings.maxItems,
             maxAliases: settings.maxAliases,
           })
-          const written = await this.applyCapturePlan(domain, record, view, plan, previous, storedTitle)
+          const written = await this.applyCapturePlan(
+            domain,
+            record,
+            view,
+            plan,
+            previous,
+            storedTitle,
+            settings.maxAliases,
+          )
           result.created += written.created
           result.redacted += written.redacted
           result.captured += 1
@@ -1210,6 +1311,7 @@ export class KnowledgeBaseService extends TypertRemoteService {
    * @param plan - Items to write.
    * @param previous - Capture bookkeeping of the earlier pass, if any.
    * @param storedTitle - Stored session title, may be empty.
+   * @param maxAliases - Most aliases one item may store, from the configuration.
    * @returns How many entries were created and how many items had a secret redacted.
    */
   private async applyCapturePlan(
@@ -1219,6 +1321,7 @@ export class KnowledgeBaseService extends TypertRemoteService {
     plan: CapturePlan,
     previous: StoredCapture | undefined,
     storedTitle: string,
+    maxAliases: number,
   ): Promise<{ created: number; redacted: number }> {
     const table = domain.table('entries')
     const slots = new Map<string, StoredCaptureSlot>(
@@ -1247,8 +1350,8 @@ export class KnowledgeBaseService extends TypertRemoteService {
         title,
         content,
         tags: cleanTags(tags),
-        aliases: cleanAliases(aliases),
-        category: await this.resolveCategory(domain, item.category),
+        aliases: cleanAliases(aliases, maxAliases),
+        category: await this.resolveModelCategory(domain, item.category),
         scope: encodeScope(this.captureScope(item, project.scope)),
         source: 'capture',
         originSessionIds: [record.header.id],
@@ -1287,19 +1390,23 @@ export class KnowledgeBaseService extends TypertRemoteService {
    * Spend one capture model call against the hourly and daily windows.
    * @param domain - Open knowledge base domain holding the counters.
    * @param settings - Resolved capture bounds.
-   * @returns Whether both windows still allowed a call.
+   * @param enforce - Refuse the call when a window is spent; a person-requested
+   * pass records the spend without refusing it.
+   * @returns Whether the call may proceed.
    */
   private async consumeCaptureBudget(
     domain: Domain<typeof knowledgeBaseDomain>,
     settings: CaptureSettings,
+    enforce: boolean,
   ): Promise<boolean> {
     const table = domain.table('capture_usage')
     const now = Date.now()
-    const hourKey = `hour:${Math.floor(now / HOUR_MS)}`
-    const dayKey = `day:${Math.floor(now / DAY_MS)}`
+    // Keys become record file names, so the window separator must be path-safe.
+    const hourKey = `hour-${Math.floor(now / HOUR_MS)}`
+    const dayKey = `day-${Math.floor(now / DAY_MS)}`
     const hour = table.get(hourKey)?.count ?? 0
     const day = table.get(dayKey)?.count ?? 0
-    if (hour >= settings.maxCallsPerHour || day >= settings.maxCallsPerDay) return false
+    if (enforce && (hour >= settings.maxCallsPerHour || day >= settings.maxCallsPerDay)) return false
     await table.put(hourKey, { key: hourKey, count: hour + 1, updatedAt: now })
     await table.put(dayKey, { key: dayKey, count: day + 1, updatedAt: now })
     return true
@@ -1316,11 +1423,11 @@ export class KnowledgeBaseService extends TypertRemoteService {
     const oldestHour = Math.floor(now / HOUR_MS) - CAPTURE_USAGE_HOUR_RETENTION
     const oldestDay = Math.floor(now / DAY_MS) - CAPTURE_USAGE_DAY_RETENTION
     for (const [key] of [...table.entries()]) {
-      const window = Number(key.slice(key.indexOf(':') + 1))
+      const window = Number(key.slice(key.indexOf('-') + 1))
       if (!Number.isSafeInteger(window)) continue
-      const stale = key.startsWith('hour:')
+      const stale = key.startsWith('hour-')
         ? window < oldestHour
-        : key.startsWith('day:') && window < oldestDay
+        : key.startsWith('day-') && window < oldestDay
       if (stale) await table.delete(key)
     }
   }
@@ -1389,25 +1496,29 @@ export class KnowledgeBaseService extends TypertRemoteService {
 
   /**
    * Resolve the scope and repository identity of one conversation from its
-   * working directory. The scope is the visibility boundary; the project id is
-   * the canonical workspace directory, which is set only when the directory is a
-   * registered workspace.
+   * working directory. A registered workspace supplies its id; any other
+   * directory keeps its own project scope keyed by that directory, so
+   * conversations from different folders never share one memory group.
    * @param cwd - Session working directory, absent on older records.
-   * @returns The resolved project scope and id, or user scope with no id.
+   * @returns The resolved project scope and directory, or user scope with no directory.
    */
   private async resolveSessionProject(
     cwd: string | undefined,
   ): Promise<{ scope: KnowledgeBaseScope; projectId: string | null }> {
-    if (cwd === undefined) return { scope: USER_SCOPE, projectId: null }
+    if (cwd === undefined || cwd === '') return { scope: USER_SCOPE, projectId: null }
     const workspace = await this.ctx.workspaceRegistry.resolveByPath(cwd)
-    return workspace === undefined
-      ? { scope: USER_SCOPE, projectId: null }
-      : { scope: { kind: 'project', workspaceId: workspace.id }, projectId: workspace.path }
+    if (workspace !== undefined) {
+      return { scope: { kind: 'project', workspaceId: workspace.id }, projectId: workspace.path }
+    }
+    return { scope: directoryScope(cwd), projectId: cwd }
   }
 
   /**
-   * Re-derive the category of legacy entries still on the default category via
-   * the organize model. Failures skip the entry; the pass never fails.
+   * Re-derive the category of entries still filed under the default category, so
+   * entries that never got one — legacy rows, capture items over the category
+   * limit, page writes that named no category — get a broad category of their own.
+   * Entries already filed somewhere keep that category instead of spending a call
+   * per organize pass. Failures skip the entry; the pass never fails.
    * @param domain - Open knowledge base domain.
    * @returns Number of entries whose category changed.
    */
@@ -1430,7 +1541,7 @@ export class KnowledgeBaseService extends TypertRemoteService {
           content: target.entry.content,
           inventory: categoryInventory(domain),
         })
-        const category = await this.resolveCategory(domain, name)
+        const category = await this.resolveModelCategory(domain, name)
         if (category === target.entry.category) continue
         await table.put(target.id, { ...target.stored, category })
         reclassified += 1
@@ -1439,6 +1550,67 @@ export class KnowledgeBaseService extends TypertRemoteService {
       }
     }
     return reclassified
+  }
+
+  /**
+   * Fold an oversized category set down to `maxCategories`. One model call maps the
+   * narrowest categories to a broader one; a target only resolves to a category that
+   * already exists, so consolidation never adds a name. Whatever the reply leaves
+   * above the limit is folded into the default category, least-used names first and
+   * custom names before seeded ones, so one pass always converges. A failed call
+   * keeps that folding and never fails the pass.
+   * @param domain - Open knowledge base domain.
+   * @returns Number of categories merged away.
+   */
+  private async consolidateCategories(
+    domain: Domain<typeof knowledgeBaseDomain>,
+  ): Promise<number> {
+    if (this.organizeModel === undefined) return 0
+    const table = domain.table('entries')
+    const inUse = (): KnowledgeBaseCategoryRecord[] => {
+      const names = categoryNames(domain)
+      const counts = countEntriesByCategory(
+        [...table.entries()].map(([, stored]) => toEntry(stored, names)),
+      )
+      return readCategories(domain, counts).filter(record => record.entryCount > 0)
+    }
+    const records = inUse()
+    const limit = this.maxCategories
+    if (records.length <= limit) return 0
+    const inventory = records.map(record => ({ name: record.name, entryCount: record.entryCount }))
+    let mapping: ReadonlyMap<string, string> = new Map()
+    try {
+      mapping = await consolidateCategoryNames(this.ctx, this.organizeModel, inventory, limit)
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`knowledge-base: cannot consolidate categories: ${String(error)}`)
+    }
+    const narrowest = records
+      .toSorted((left, right) =>
+        Number(isSeededKnowledgeBaseCategory(left.id)) - Number(isSeededKnowledgeBaseCategory(right.id))
+        || left.entryCount - right.entryCount
+        || left.name.localeCompare(right.name))
+    let merged = 0
+    for (const record of narrowest) {
+      const target = mapping.get(record.name)
+      if (target === undefined) continue
+      if (normalizeCategoryName(target) === normalizeCategoryName(record.name)) continue
+      const targetId = await this.resolveCategory(domain, target, false)
+      if (targetId === record.id) continue
+      await reassignEntries(domain, record.id, targetId)
+      merged += 1
+    }
+    const victims = inUse()
+      .filter(record => record.id !== DEFAULT_KNOWLEDGE_BASE_CATEGORY)
+      .toSorted((left, right) =>
+        Number(isSeededKnowledgeBaseCategory(left.id)) - Number(isSeededKnowledgeBaseCategory(right.id))
+        || left.entryCount - right.entryCount
+        || left.name.localeCompare(right.name))
+    for (const victim of victims) {
+      if (inUse().length <= limit) break
+      await reassignEntries(domain, victim.id, DEFAULT_KNOWLEDGE_BASE_CATEGORY)
+      merged += 1
+    }
+    return merged
   }
 
   /**
@@ -1461,16 +1633,20 @@ export class KnowledgeBaseService extends TypertRemoteService {
 
   /**
    * Resolve a category display name to its id, creating the record on first use.
-   * A name that normalizes to one of the seeded ids resolves to that id even
-   * after a rename, so a Client written against the closed set keeps filing
-   * entries where it always did.
+   * A name that normalizes to one of the seeded dimension ids resolves to that
+   * id even after a rename, so a Client written against the closed set keeps
+   * filing entries where it always did.
    * @param domain - Open knowledge base domain.
-   * @param name - Category display name to file under; absent means the default category.
+   * @param name - Category name to file under; absent means the default category.
+   * @param allowNew - Whether a name no category holds may create one. A page write
+   * keeps the name a person typed; a model proposal goes through
+   * `resolveModelCategory`, which creates only while the limit leaves room.
    * @returns The category id to store.
    */
   private async resolveCategory(
     domain: Domain<typeof knowledgeBaseDomain>,
     name: string | undefined,
+    allowNew = true,
   ): Promise<string> {
     if (name === undefined) return DEFAULT_KNOWLEDGE_BASE_CATEGORY
     const table = domain.table('categories')
@@ -1480,10 +1656,32 @@ export class KnowledgeBaseService extends TypertRemoteService {
     for (const [id, record] of table.entries()) {
       if (record.normalized === normalized) return id
     }
+    if (!allowNew) return DEFAULT_KNOWLEDGE_BASE_CATEGORY
     const now = Date.now()
     const id = randomUUID()
     await table.put(id, { id, name: trimmed, normalized, createdAt: now, updatedAt: now })
     return id
+  }
+
+  /**
+   * Resolve one model-proposed category name.
+   *
+   * A name a stored category already holds is reused, which is what keeps a pass
+   * from inventing a near-duplicate of a category the prompt showed it. A genuinely
+   * new name is accepted only while the categories in use stay under `maxCategories`;
+   * past that the entry waits in the default category for the consolidation step.
+   * @param domain - Open knowledge base domain.
+   * @param name - Category name the model returned.
+   * @returns The category id to file the entry under.
+   */
+  private async resolveModelCategory(
+    domain: Domain<typeof knowledgeBaseDomain>,
+    name: string,
+  ): Promise<string> {
+    const existing = await this.resolveCategory(domain, name, false)
+    if (existing !== DEFAULT_KNOWLEDGE_BASE_CATEGORY || name.trim() === '') return existing
+    if (categoriesInUse(domain) >= this.maxCategories) return DEFAULT_KNOWLEDGE_BASE_CATEGORY
+    return this.resolveCategory(domain, name, true)
   }
 
   /** Apply the same normalization the automatic startup pass performs. */
@@ -1492,7 +1690,8 @@ export class KnowledgeBaseService extends TypertRemoteService {
   ): Promise<
     Omit<
       KnowledgeBaseOrganizeResult,
-      'imported' | 'entriesCreated' | 'skipped' | 'deferred' | 'degraded' | 'redacted' | 'reclassified'
+      | 'imported' | 'entriesCreated' | 'skipped' | 'deferred' | 'degraded' | 'redacted' | 'reclassified'
+      | 'consolidated'
     >
   > {
     const table = domain.table('entries')
@@ -1522,12 +1721,28 @@ export class KnowledgeBaseService extends TypertRemoteService {
       if (tagsChanged) tagsNormalized += 1
       await table.put(id, storeEntry(entry))
     }
+    await this.pruneEmptyCategories(domain)
     return {
       scanned: rows.length,
       categorized,
       tagsNormalized,
       duplicatesRemoved,
       organizedAt: Date.now(),
+    }
+  }
+
+  /**
+   * Delete category records no entry references, so the inventory a later
+   * prompt reads and the page's category list hold only categories in use. The
+   * seeded ids stay because shipped data and Clients still name them.
+   * @param domain - Open knowledge base domain.
+   */
+  private async pruneEmptyCategories(domain: Domain<typeof knowledgeBaseDomain>): Promise<void> {
+    const used = new Set([...domain.table('entries').entries()].map(([, stored]) => stored.category))
+    const table = domain.table('categories')
+    for (const [id] of [...table.entries()]) {
+      if (used.has(id) || isSeededKnowledgeBaseCategory(id)) continue
+      await table.delete(id)
     }
   }
 }
@@ -1742,7 +1957,8 @@ function readCategories(
 
 /**
  * @param domain - Open knowledge base domain.
- * @returns Existing categories for the organize prompt, most-used first.
+ * @returns Every category with its current entry count, most-used first, so a
+ * classification prompt offers the names a model should reuse before proposing one.
  */
 function categoryInventory(
   domain: Domain<typeof knowledgeBaseDomain>,
@@ -1752,6 +1968,19 @@ function categoryInventory(
     [...domain.table('entries').entries()].map(([, stored]) => toEntry(stored, names)),
   )
   return readCategories(domain, counts).map(record => ({ name: record.name, entryCount: record.entryCount }))
+}
+
+/**
+ * @param domain - Open knowledge base domain.
+ * @returns How many categories hold at least one entry, the number `maxCategories` bounds.
+ */
+function categoriesInUse(domain: Domain<typeof knowledgeBaseDomain>): number {
+  const names = categoryNames(domain)
+  const ids = new Set<string>()
+  for (const [, stored] of domain.table('entries').entries()) {
+    ids.add(resolveStoredCategory(stored, names))
+  }
+  return ids.size
 }
 
 /**
@@ -1793,9 +2022,10 @@ function cleanTags(raw: readonly string[]): string[] {
 
 /**
  * @param raw - Aliases from storage or a capture item.
- * @returns Trimmed, case-insensitively de-duplicated aliases capped at `MAX_ALIASES`.
+ * @param cap - Most aliases to keep; a capture pass passes the configured limit.
+ * @returns Trimmed, case-insensitively de-duplicated aliases capped at `cap`.
  */
-function cleanAliases(raw: readonly string[] | undefined): string[] {
+function cleanAliases(raw: readonly string[] | undefined, cap: number = MAX_ALIASES): string[] {
   const aliases: string[] = []
   const seen = new Set<string>()
   for (const value of raw ?? []) {
@@ -1805,7 +2035,7 @@ function cleanAliases(raw: readonly string[] | undefined): string[] {
     if (seen.has(key)) continue
     seen.add(key)
     aliases.push(alias)
-    if (aliases.length >= MAX_ALIASES) break
+    if (aliases.length >= cap) break
   }
   return aliases
 }

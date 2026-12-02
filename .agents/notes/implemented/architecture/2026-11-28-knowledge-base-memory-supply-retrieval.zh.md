@@ -48,7 +48,7 @@ Phase 3 分两部分引入语义召回，拆分使无依赖的那一半不受模
 
 3b 通过 `@huggingface/transformers`（Apache-2.0，CPU 推理）引入 `bge-small-zh-v1.5` 本地 embedding（MIT，512 维；量化 22.9 MB，fp32 90.5 MB），默认用量化权重，因为它以四分之一的体积只换来 hit@1 少 5 个点、MRR 低 0.026。Node 上的运行时是 `onnxruntime-node`（MIT），因为 `@huggingface/transformers` 在浏览器之外不提供 wasm 后端；该包把五个平台的二进制打进一次 287 MB 的安装且没有分平台包，也不发布 `darwin-x64` 二进制，因此 Intel macOS 留在 3a，同时它声明的安装脚本会被 `strictDepBuilds` 拒绝直到 `allowBuilds` 点名，于是裁剪无用的平台目录成为打包步骤的职责。权重文件不打包：首次使用时下载进用户数据目录，按签入的资源清单校验字节数与 sha256，并在配置的多个镜像 origin 之间解析，因为经单一公网 origin 首次下载 90 MB 花了 830 秒；文件缺失或设备离线时检索退回 3a。`dsh-embedding` 能力 seam 引入 Service Definition、本地 Provider，以及作为 Consumer 的知识库；`embeddings` 表保存 `{ entryId, model, dimensions, vector, contentHash }`，仅在内容哈希或模型变化时重算。排序变为 `keyword * α + cosine * β`，两个系数都可配置。同一相似度用于近似重复合并，形式是提示而非静默删除；一组「查询到条目」的 fixture 用假 provider 在 keyless 测试中守护召回质量。
 
-每条向量记录模型名、版本、许可证与下载日期，使索引日后能自述其来源。更换模型只需重算向量而不改 schema，因此 Phase 0 测量偏弱只影响模型选择。
+每条向量记录模型名、版本、许可证与下载日期，使索引日后能说明产出该向量的模型。更换模型只需重算向量而不改 schema，因此 Phase 0 测量偏弱只影响模型选择。
 
 Phase 4 为条目增加 `source`、`lastVerifiedAt` 与 `confidence`，把同一主题上的竞争条目按来源权威度与最后确认时间排序，在注入时标注可能已被取代的记忆，并增加「仍然正确 / 已失效」控件以更新 `lastVerifiedAt` 或删除条目。
 
@@ -62,9 +62,9 @@ scope 归属由 Host 决定，而不是模型。内容性质决定默认值：�
 
 workspace scope 不等于项目 scope，本次工作不掩盖这一点。只有一个工作区目录的用户完全没有隔离，因为每个项目事实都留在那一个 scope 里，而 scope 之外的一切都是全局。因此条目在 `scope` 之外还带一个可选的 `projectId`，当会话 `cwd` 能识别出仓库时据此解析，否则留空，项目事实优先使用它：从同一工作区打开的两个仓库保持分离；无法识别项目的事实退回 workspace scope，并在客户端说明这一限制，而不是把它隐含掉。
 
-冲突检测不必等 Phase 3。写入时，同 scope 内归一化标题相同、标签有交集、或 token Jaccard 相似度超过 `conflictSimilarity` 的条目会被标记为疑似取代关系。检索与注入时按 `updatedAt` 对同组条目排序，注入的条目带上日期，使模型能偏向较新的说法。Phase 3 用余弦相似度替换该启发式，Phase 4 增加用户确认的 `lastVerifiedAt`；两者都不是排序生效的前提。
+冲突检测不必等 Phase 3。写入时，同 scope 内归一化标题相同、标签有交集、或 token Jaccard 相似度超过 `conflictSimilarity` 的条目会被标记为疑似取代关系。检索与注入时先按置信度、再按 `updatedAt` 对同组条目排序——用户的确认优先于新旧——注入的条目带上日期，使模型能偏向较新的说法。Phase 3 用余弦相似度替换该启发式，Phase 4 把用户确认变成该置信度；两者都不是排序生效的前提。
 
-捕获是可审计的。`KnowledgeBaseOrganizeResult` 上报 `skipped`（含每个会话的标题与原因）、`redacted`、`degraded` 与 `deferred`，客户端列出被跳过的会话并提供「立即捕获」操作，因此错误的 `remember: false` 可被挽回，而不是不可见。异步写入会发出变更通知，捕获结果无需手动刷新即可出现。
+捕获是可审计的。`KnowledgeBaseOrganizeResult` 上报 `skipped`（含每个会话的标题与原因）、`redacted`、`degraded` 与 `deferred`，客户端列出仍可操作的被跳过会话——读日志失败、或自动尝试已耗尽的会话——并且只为后者提供「立即捕获」操作，因此错误的 `remember: false` 可被挽回，而不是不可见。异步捕获在新建条目时发出变更通知，该条目无需手动刷新即可出现。
 
 增益均衡的做法是让每个阶段都有独立可感知的产出：Phase 1 增加浏览与按分类提问，Phase 2 增加自动召回与持续供给，Phase 3a 在不新增依赖的前提下增加别名召回与模型重排，Phase 3b 增加改写召回与近似去重合并，Phase 4 解决被取代的偏好。没有任何阶段是另一阶段生效的前提。
 
@@ -76,13 +76,13 @@ workspace scope 不等于项目 scope，本次工作不掩盖这一点。只有�
 | --- | --- | --- | --- |
 | `web-app`（Web 与桌面 GUI） | 启动扫描、`turn/end` 捕获、手动整理 | 模型生成分类 | 关键词、分类过滤、向量、自动召回 |
 | `headless` | 启动扫描、`turn/end` 捕获 | 模型生成分类 | 关键词、分类过滤、向量、工具驱动检索 |
-| 服务无法访问会话 | 仅启动扫描，按计划执行 | 不变 | 不变 |
+| 服务无法访问会话 | 不做捕获与采用，条目仅来自页面 | 在既有条目上生成分类 | 不变 |
 | 无 `organizeModel` | 仅显式记住与手动创建 | 手动分类；无模型命名 | 不变 |
 | embedding 模型尚未下载 | 不变 | 不变 | 别名与关键词排序加重排 |
 | 平台不支持 embedding 运行时 | 不变 | 不变 | 别名与关键词排序加重排 |
 | 配额耗尽 | 队列保留待处理会话，客户端显示数量 | 不变 | 不变 |
 | 离线 | 队列保留待处理会话 | 不变 | 别名与关键词排序；已下载的模型仍可算向量 |
-| 同一存储两个进程 | 进程内串行队列加存储级锁 | 串行化 | 只读 |
+| 同一存储两个进程 | 进程内 `capturing` 守卫；并发的捕获直接返回、不做事，存储也不串行化写入 | 不变 | 不变 |
 | 旧客户端连同一服务 | 不变 | 自定义分类按其 id 渲染 | 不变 |
 
 自动召回是唯一带有跨包成本的一行：当会话服务无法记录其注入时，它必须是「不存在」，而不是「降级」。
@@ -93,9 +93,9 @@ Phase 1 与 Phase 2 共用一个存储版本跃迁（`version: 2`、`compatibleV
 
 版本跃迁同时把单元布局从单个整文档改为 `per-record`。仅有兼容声明触达不到 version-1 数据，因为 `single` 布局按精确版本读取；只有 `per-record` 布局携带旧式整单元引导，能把旧文档读成新记录。播种的六个分类覆盖旧文档中出现的 `category` 去重值，因此该引导无需为它们另设回填。SQLite 后端按精确版本读取且没有兼容版本路径，因此 version-1 的 SQLite 单元会响亮失败而不是升级；JSON 后端是默认发行组合，SQLite 路径在该后端具备同样的迁移之前是明示限制。
 
-用六个播种 id 播种 `categories`，它们覆盖旧模式允许的全部 `category` 值，使旧客户端与旧条目仍能解析。为既有条目回填 `source` 与 `originSessionIds`，`projectId` 留空，因为来源仓库不可追溯。把已存在的 conversation 类条目按当前 digest 采用（adopt）进 `captures`，使首次启动扫描不会重新导入全部历史会话并产生重复。
+用六个播种 id 播种 `categories`，它们覆盖旧模式允许的全部 `category` 值，使旧客户端与旧条目仍能解析。`source` 无需回写：读取时若条目带 `conversation` 标签就推导为 `capture`，否则为 `user`。`originSessionIds` 不可恢复，因为 version-1 条目只记录标签、不记录会话 id，因此采用过程只认已经带该字段的条目；更早的会话条目不会进入任何捕获记录，下一轮只能按 `category, scope, title, content` 精确四元组去重。`projectId` 留空，因为来源仓库不可追溯。
 
-采用过程是幂等的，且先于首次捕获流程，否则升级本身就会产生该功能本应防止的重复。
+采用过程是幂等的，且先于首次捕获流程，因此条目带着来源会话的对话不会被升级本身重复导入。
 
 ## Alternatives considered
 
@@ -115,14 +115,14 @@ Phase 1 与 Phase 2 共用一个存储版本跃迁（`version: 2`、`compatibleV
 
 ## Testing
 
-以下每条存储、捕获、检索、升级与客户端行为都由 keyless 测试守护：`packages/storage/knowledge-base/tests/`（`service`、`capture`、`scope`、`search`、`rerank`、`embed`、`loader-composition`）、`packages/storage/embedding/tests/`、`packages/storage/embedding-onnx/tests/`（`model`、`recall`、`installer`、`download-error`、`model-sources`、`plugin`、`real-weights`）、`packages/storage/tool-knowledge-search/tests/index.spec.ts`，以及 `packages/client/ui-knowledge-base/tests/`。
+以下每条存储、捕获、检索、升级与客户端行为都由 keyless 测试守护：`packages/storage/knowledge-base/tests/`（`service`、`scope`、`search`、`rerank`、`embed`、`loader-composition`）、`packages/storage/embedding/tests/`、`packages/storage/embedding-onnx/tests/`（`model`、`recall`、`installer`、`download-error`、`model-sources`、`plugin`、`real-weights`）、`packages/storage/tool-knowledge-search/tests/index.spec.ts`，以及 `packages/client/ui-knowledge-base/tests/`。
 
 - 对未变化的会话重跑捕获流程不写入任何内容、不发起任何模型请求；追加一个回合后更新既有条目而非新建第二条。
 - 含偏好、流程与项目事实的会话产出至多 `maxItemsPerSession` 条分类不同的条目，且后续捕获不覆盖用户编辑过的字段。
 - 重命名条目后再次捕获同一会话时，通过其 `slot` 更新该条目而不是新建第二条，客户端仍能展示该行的来源。
 - 别名不超过每条 `maxAliases`，且一个「相关但不等价」的宽泛词不会把无关条目带进靠前结果。
 - 被删除的条目不会被任何触发重新创建；超过 `maxAttempts` 的会话停止重试并记录原因。
-- 从上一存储版本升级会播种分类、采用既有会话条目，并在首次启动扫描后保持条目数不变。
+- 从上一存储版本升级会播种分类、采用携带 `originSessionIds` 的会话条目，并在首次启动扫描后保持条目数不变；在该字段出现之前写入的会话条目不会进入捕获记录，只能按其精确文本去重。
 - 分类复用、合并与重命名后每个归一化名称恰好一条记录，且没有条目引用缺失的分类。
 - 检索返回分类清单、响应 `categories` 参数；改写查询在 3a 下经别名命中、在 3b 下经余弦相似度命中关键词排序漏掉的条目；模型缺失时同一查询降级为关键词结果且不报错。
 - 权重文件缺失或哈希不符时检索停留在 3a，仅在启用时下载，且绝不阻塞检索；离线设备若已缓存模型仍可算向量。
@@ -131,9 +131,9 @@ Phase 1 与 Phase 2 共用一个存储版本跃迁（`version: 2`、`compatibleV
 - 脱敏阻止密钥形态字符串进入存储；`capture.enabled` 关闭时不读会话、不建条目。
 - 模型建议的全局 scope 不会作用于项目事实；用户明确表达的偏好会成为全局条目；保存的理由使客户端能展示判断依据。
 - 从同一工作区打开的两个仓库通过 `projectId` 保持项目事实分离；无法识别项目的事实留在 workspace scope，客户端说明隔离程度降低而不是隐含。
-- 同一 scope 内同一主题的两条条目在检索与注入时按 `updatedAt` 排序，注入项带日期；在没有 embedding 供应方时同样成立。
+- 同一 scope 内同一主题的两条条目在检索与注入时先按置信度、再按 `updatedAt` 排序，注入项带日期；在没有 embedding 供应方时同样成立。
 - 被跳过的会话连同标题与原因一起显示，并可按需立即捕获；异步写入的捕获结果无需手动刷新即可见。
-- 存储版本变更按 `docs/persistence-changes/` 记录并附所需的持久化类型确认；包 README 与 JSDoc 以中英双语说明新字段、触发点与配置。
+- 本次引入的 Session 格式变更——capture、recall、rerank 三种消息 source kind——按 `docs/persistence-changes/` 记录并附所需的持久化类型确认；新增表的存储域版本跃迁记在升级指南；包 README 与 JSDoc 以中英双语说明新字段、触发点与配置。
 
 ## Consequences
 

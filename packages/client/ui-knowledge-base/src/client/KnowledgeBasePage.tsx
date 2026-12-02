@@ -45,6 +45,19 @@ function categoryLabel(id: string, name: string, t: Translate): string {
   return name === id && isSeededKnowledgeBaseCategory(id) ? t(`category.${id}`) : name
 }
 
+/**
+ * Last segment of a directory path. A project scope whose directory is not in
+ * the workspace registry carries that directory as its id, and the segment is
+ * what names the group on screen.
+ * @param path - Absolute directory path, or a bare id without separators.
+ * @returns The final path segment, or the input when it holds none.
+ */
+function workspacePathName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '')
+  const separator = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'))
+  return separator === -1 ? trimmed : trimmed.slice(separator + 1)
+}
+
 /** Form state for a new or edited entry. */
 interface Draft {
   /** Entry being edited; absent while creating. */
@@ -82,11 +95,66 @@ export function KnowledgeBasePage(props: KnowledgeBasePageProps) {
     () => view.data?.categories ?? [],
     [view.data],
   )
+
+  /**
+   * Name every project scope the entries carry. A registered workspace
+   * supplies its title; a directory that was never registered supplies its own
+   * last segment, so conversations captured from it still read as one group.
+   */
+  const projectNames = useMemo(() => {
+    const paths = new Map<WorkspaceId, string>()
+    for (const entry of entries) {
+      if (entry.scope.kind !== 'project') continue
+      const workspaceId = entry.scope.workspaceId
+      const known = paths.get(workspaceId)
+      if (known === undefined || (known === '' && entry.projectId !== null)) {
+        paths.set(workspaceId, entry.projectId ?? '')
+      }
+    }
+    const names = new Map<WorkspaceId, string>()
+    for (const [workspaceId, path] of paths) {
+      const workspace = workspaces.items.find(item => item.workspaceId === workspaceId)
+      names.set(workspaceId, workspace === undefined
+        ? workspacePathName(path === '' ? workspaceId : path)
+        : workspaceDisplayTitle(workspace.title, t('workspace.defaultName')))
+    }
+    return names
+  }, [entries, workspaces.items, t])
+  const projectScopes = useMemo(() => {
+    const counts = new Map<WorkspaceId, number>()
+    for (const entry of entries) {
+      if (entry.scope.kind !== 'project') continue
+      const workspaceId = entry.scope.workspaceId
+      counts.set(workspaceId, (counts.get(workspaceId) ?? 0) + 1)
+    }
+    const registered = new Map(workspaces.items.map(
+      (workspace, index): [WorkspaceId, number] => [workspace.workspaceId, index],
+    ))
+    return [...counts.entries()]
+      .toSorted(([leftId, leftCount], [rightId, rightCount]) => {
+        const leftIndex = registered.get(leftId)
+        const rightIndex = registered.get(rightId)
+        if (leftIndex !== undefined && rightIndex !== undefined) return leftIndex - rightIndex
+        if (leftIndex !== undefined) return -1
+        if (rightIndex !== undefined) return 1
+        return leftCount === rightCount ? leftId.localeCompare(rightId) : rightCount - leftCount
+      })
+      .map(([workspaceId]) => workspaceId)
+  }, [entries, workspaces.items])
+  const scopeOptions = useMemo(() => {
+    const ids = workspaces.items.map(workspace => workspace.workspaceId)
+    for (const workspaceId of projectNames.keys()) {
+      if (!ids.includes(workspaceId)) ids.push(workspaceId)
+    }
+    return ids
+  }, [workspaces.items, projectNames])
   const workspaceName = (workspaceId: WorkspaceId): string => {
-    const workspace = workspaces.items.find(workspace => workspace.workspaceId === workspaceId)
-    return workspace === undefined
-      ? workspaceId
-      : workspaceDisplayTitle(workspace.title, t('workspace.defaultName'))
+    const named = projectNames.get(workspaceId)
+    if (named !== undefined) return named
+    const workspace = workspaces.items.find(item => item.workspaceId === workspaceId)
+    /* v8 ignore next -- every caller names a registered workspace or a scope an entry carries. */
+    if (workspace === undefined) return workspacePathName(workspaceId)
+    return workspaceDisplayTitle(workspace.title, t('workspace.defaultName'))
   }
   const scoped = useMemo(() => entries.filter((entry) => {
     if (scope === 'user') return entry.scope.kind === 'user'
@@ -223,12 +291,12 @@ export function KnowledgeBasePage(props: KnowledgeBasePageProps) {
                 }}
               >
                 <option value="user">{t('scope.user')}</option>
-                {workspaces.items.map(workspace => (
+                {scopeOptions.map(workspaceId => (
                   <option
-                    key={workspace.workspaceId}
-                    value={workspace.workspaceId}
+                    key={workspaceId}
+                    value={workspaceId}
                   >
-                    {workspaceDisplayTitle(workspace.title, t('workspace.defaultName'))}
+                    {workspaceName(workspaceId)}
                   </option>
                 ))}
               </select>
@@ -303,16 +371,16 @@ export function KnowledgeBasePage(props: KnowledgeBasePageProps) {
             >
               {t('scope.user')}
             </button>
-            {workspaces.items.map((workspace) => {
-              const title = workspaceDisplayTitle(workspace.title, t('workspace.defaultName'))
+            {projectScopes.map((workspaceId) => {
+              const title = workspaceName(workspaceId)
               return (
                 <button
-                  key={workspace.workspaceId}
+                  key={workspaceId}
                   type="button"
-                  className={clsx(css.chip, scope === workspace.workspaceId && css.chipActive)}
-                  aria-pressed={scope === workspace.workspaceId}
+                  className={clsx(css.chip, scope === workspaceId && css.chipActive)}
+                  aria-pressed={scope === workspaceId}
                   aria-label={t('scope.project', { name: title })}
-                  onClick={() => { setScope(workspace.workspaceId); setCategory('all') }}
+                  onClick={() => { setScope(workspaceId); setCategory('all') }}
                 >
                   {title}
                 </button>
@@ -451,6 +519,7 @@ function Notice({ notice, busy, onDismiss, onCapture, t }: {
         imported: notice.organized.imported,
         entriesCreated: notice.organized.entriesCreated,
         reclassified: notice.organized.reclassified,
+        consolidated: notice.organized.consolidated,
         categorized: notice.organized.categorized,
         tagsNormalized: notice.organized.tagsNormalized,
         duplicatesRemoved: notice.organized.duplicatesRemoved,
@@ -458,7 +527,12 @@ function Notice({ notice, busy, onDismiss, onCapture, t }: {
         degraded: notice.organized.degraded,
       })
       : t(`notice.${notice.action}`, { target: notice.target })
-  const skipped = notice.kind === 'success' && notice.action === 'organized' ? notice.organized.skipped : []
+  // Only conversations a person can still act on are listed: a log read failure
+  // or one whose automatic attempts ran out. Empty or too-short conversations
+  // have nothing to capture, so listing them would be noise.
+  const skipped = notice.kind === 'success' && notice.action === 'organized'
+    ? notice.organized.skipped.filter(skip => skip.code === 'failed-too-often' || skip.code === 'unreadable')
+    : []
   return (
     <div className={clsx(css.notice, notice.kind === 'error' ? css.noticeError : css.noticeSuccess)}
       role={notice.kind === 'error' ? 'alert' : 'status'}>
@@ -468,9 +542,9 @@ function Notice({ notice, busy, onDismiss, onCapture, t }: {
           {skipped.map(skip => <li key={skip.sessionId} className={css.skippedItem}>
             <span className={css.skippedTitle}>{skip.title === '' ? t('skipped.untitled') : skip.title}</span>
             <span className={css.skippedReason}>{skip.reason}</span>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => { void onCapture(skip) }}>
+            {skip.code === 'failed-too-often' && <Button variant="outline" size="sm" disabled={busy} onClick={() => { void onCapture(skip) }}>
               {t('skipped.action')}
-            </Button>
+            </Button>}
           </li>)}
         </ul>}
       </div>

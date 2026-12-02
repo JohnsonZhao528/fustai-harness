@@ -274,9 +274,12 @@ async categories(): Promise<KnowledgeBaseCategoryRecord[]>
 
 /**
  * Capture recent conversations and normalize stored entries now: extract
- * durable facts from conversations whose content changed, fill missing
- * categories, clean tags, and remove entries that duplicate another entry's
- * category, scope, title, and body.
+ * durable facts from conversations this pass has never captured, re-derive
+ * entries still filed under the default category, fold a category set above
+ * `maxCategories` down to that limit, clean tags, and remove entries
+ * that duplicate another entry's category, scope, title, and body. A person
+ * asked for this pass, so it skips an already captured conversation without
+ * reading its transcript and ignores the automatic per-hour call cap.
  * @returns Counts describing the pass.
  */
 @Remote('organize') async organize(): Promise<KnowledgeBaseOrganizeResult>

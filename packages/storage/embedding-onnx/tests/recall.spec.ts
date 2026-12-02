@@ -19,6 +19,7 @@ const model: EmbeddingModel = { name: 'fake/one-hot', revision: 'test', dimensio
 /** Deterministic fake provider: a text maps to a normalized one-hot over its recognized topic. */
 const fakeProvider: EmbeddingService = {
   model,
+  maxInputChars: 2000,
   status: (): EmbeddingAvailability => ({ state: 'ready', model }),
   embed: async (request: EmbeddingRequest): Promise<EmbeddingResult> => ({
     model: model.name, dimensions: model.dimensions,
