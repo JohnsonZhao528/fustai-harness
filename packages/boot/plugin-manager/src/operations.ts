@@ -1,8 +1,8 @@
 /** Shared profile package operations used by dsh plugin and the running manager. */
 import { once } from 'node:events'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, open, rm } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { execa } from 'execa'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -259,10 +259,76 @@ function runRecordPath(dir: string): string {
   return join(dir, '.plugin-manager', 'run.json')
 }
 
-/** Record a started run; a successor that takes over the profile lock from an exited process waits for it. */
+/**
+ * Record a started run; a successor that takes over the profile lock from an exited process waits for it.
+ * The caller has a child process to name, because a run whose spawn failed has no tree to record.
+ */
 async function recordRun(dir: string, tree: RunTree): Promise<void> {
-  if (tree.pid === undefined) return
   await writeFileAtomic(runRecordPath(dir), `${JSON.stringify(tree)}\n`, { mode: 0o600, dirMode: 0o700 })
+}
+
+/**
+ * Renewal cadence for a recorded run. These mirror the writer lock in `dsh-atomic-write`: the recorder
+ * stamps `${pid} ${epochMs}` beside the record while its run is in flight, and a successor treats the
+ * record as abandoned once a full stale window passes without a newer stamp. Both are cross-process
+ * protocol invariants rather than deployment tunables — the renewal rate bounds how long a stalled event
+ * loop may look dead, and the stale window leaves six missed renewals of margin — so no caller has a
+ * reason to vary them.
+ */
+const RUN_LEASE_RENEW_MS = 250
+const RUN_LEASE_STALE_MS = 1_500
+
+/** Renewal file that accompanies one run record. */
+function runLeasePath(dir: string): string {
+  return `${runRecordPath(dir)}.lease`
+}
+
+/** Renewal handle kept for as long as the record it describes. */
+interface RunLease {
+  /** Stop renewing, let the last stamp land, and clear the renewal file. */
+  release(): Promise<void>
+}
+
+/**
+ * Renew this recorder's stamp beside the run record until its run ends.
+ * @param dir Profile directory holding the record.
+ * @returns Handle that stops the renewal, once the first stamp is durable.
+ */
+async function startRunLease(dir: string): Promise<RunLease> {
+  const path = runLeasePath(dir)
+  // The record's directory can be absent on a fresh profile: the first renewal must not lose to that.
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+  let pending: Promise<void> | undefined
+  const stamp = (): void => {
+    pending = writeFile(path, `${process.pid} ${Date.now()}\n`, { mode: 0o600 })
+      // A missed stamp only shortens this recorder's protection; the record itself remains the claim.
+      .catch(() => { /* the next tick retries the stamp */ })
+  }
+  // The record is only live evidence once its renewal is readable: a successor that reads it first
+  // must never observe a current run that looks abandoned.
+  stamp()
+  await pending
+  const timer = setInterval(stamp, RUN_LEASE_RENEW_MS)
+  timer.unref()
+  return {
+    release: async () => {
+      clearInterval(timer)
+      await pending
+      await rm(path, { force: true })
+    },
+  }
+}
+
+/**
+ * When the recorder last renewed the lease beside a record, or undefined when the record has no usable
+ * one. A record written before leases existed has none, and a lease whose stamp cannot be read proves
+ * nothing about the recorded run.
+ * @param dir Profile directory holding the record.
+ * @returns Epoch milliseconds of the last renewal, or undefined.
+ */
+function runLeaseRenewedAt(dir: string): number | undefined {
+  const stamp = /^\d+ (\d+)\n$/.exec(optionalFile(runLeasePath(dir)) ?? '')
+  return stamp === null ? undefined : Number(stamp[1])
 }
 
 /**
@@ -270,6 +336,13 @@ async function recordRun(dir: string, tree: RunTree): Promise<void> {
  * ended mid-run names a run that is still writing the profile. The profile
  * lock is taken over once its holder exits, but its pnpm tree can outlive it.
  * A recorded run that stopped, within a bounded wait, has its record removed.
+ *
+ * Liveness of the recorded PID alone cannot decide this: a machine rebooted or an
+ * unrelated process reused that PID keeps the probe reporting the run as alive
+ * long after it ended. The recorder therefore renews a lease beside the record
+ * while its run is in flight, and a record without a fresh renewal is removed
+ * even while the probe still answers — the successor only reads the record after
+ * taking over the profile lock, which already means no recorder maintains it.
  * @param dir Profile directory.
  * @returns The diagnostic, or undefined when no recorded run is active.
  */
@@ -291,10 +364,16 @@ async function activeRecordedRun(dir: string): Promise<string | undefined> {
   }
   await awaitTreeGone(tree)
   if (treeAlive(tree)) {
-    return `dsh: process ${String(tree.pid)}, started by an earlier package operation whose own process ended, is still running in this profile; `
-      + `wait for it or stop it, then retry. If process ${String(tree.pid)} is not that package run, delete ${path}.\n`
+    const renewedAt = runLeaseRenewedAt(dir)
+    if (renewedAt !== undefined && Date.now() - renewedAt < RUN_LEASE_STALE_MS) {
+      return `dsh: process ${String(tree.pid)}, started by an earlier package operation whose own process ended, is still running in this profile; `
+        + `wait for it or stop it, then retry. If process ${String(tree.pid)} is not that package run, delete ${path}.\n`
+    }
+    console.warn(`dsh: removed the record ${path} left by a package operation that stopped renewing its lease; `
+      + `process ${String(tree.pid)} is not that operation's run\n`)
   }
   await rm(path, { force: true })
+  await rm(runLeasePath(dir), { force: true })
   return undefined
 }
 
@@ -473,8 +552,20 @@ export async function runProfilePnpm(
   // for a silence bound to observe: it would fire on a healthy run.
   if (collectors.length > 0) armIdle()
   let exitCode: number
+  /** Renewal for the record currently describing this operation's run; a repair run reuses it. */
+  let lease: RunLease | undefined
+  /**
+   * Record the run, renewing it until the operation ends. The renewal lands before the record becomes
+   * visible so a successor never reads a live run as abandoned; a repair run reuses the renewal of the
+   * run it repairs.
+   */
+  const record = async (tree: RunTree): Promise<void> => {
+    if (tree.pid === undefined) return
+    if (lease === undefined) lease = await startRunLease(dir)
+    await recordRun(dir, tree)
+  }
   try {
-    await recordRun(dir, { pid: child.pid, grouped })
+    await record({ pid: child.pid, grouped })
     // execa resolves its promise only once the piped stdio has ended, so the
     // process's own exit — the run's completion — is read from the raw child. A
     // spawn failure settles without one.
@@ -568,7 +659,7 @@ export async function runProfilePnpm(
           cwd: dir, env: environment, extendEnv: false, reject: false, stdin: 'ignore',
           ...options.idleTimeoutMs === undefined ? {} : { timeout: options.idleTimeoutMs },
         })
-        await recordRun(dir, { pid: repairing.pid, grouped: false })
+        await record({ pid: repairing.pid, grouped: false })
         const repaired = await repairing
         exitCode = 1
         const restoration = repaired.exitCode === 0
@@ -586,6 +677,7 @@ export async function runProfilePnpm(
     control.settled = true
     clearTimeout(idleTimer)
     // This process saw the run end, so no successor has to wait for it.
+    await lease?.release()
     await rm(runRecordPath(dir), { force: true })
     await log.close()
   }

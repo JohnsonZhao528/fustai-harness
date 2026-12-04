@@ -678,15 +678,18 @@ const RECORD_WAIT_MS = 2_000
  * mocked launcher's hand-over: the wait for the record starts when the run
  * does, not before the operation reached it under a loaded runner.
  */
-function observingChild(dir: string, pid: number, waitMs = RECORD_WAIT_MS) {
+function observingChild(dir: string, pid: number, waitMs = RECORD_WAIT_MS, afterRecord?: () => void) {
   const stdout = new PassThrough()
   const stderr = new PassThrough()
   const raw = new EventEmitter()
-  const observed: { record: string | undefined } = { record: undefined }
+  const observed: { record: string | undefined; lease: boolean } = { record: undefined, lease: false }
   const spawned = Promise.withResolvers<undefined>()
   const done = new Promise<FakeOutcome>((resolve) => {
     void spawned.promise.then(async () => {
-      observed.record = await recordedRun(dir, waitMs)
+      observed.record = await recordedRun(dir, pid, waitMs)
+      // Runs before the child ends, so a test can change the lease path at a point the operation reached.
+      afterRecord?.()
+      observed.lease = existsSync(`${runRecord(dir)}.lease`)
       stdout.end()
       stderr.end()
       raw.emit('exit', 0, null)
@@ -700,11 +703,15 @@ function observingChild(dir: string, pid: number, waitMs = RECORD_WAIT_MS) {
   }
 }
 
-/** The written run record, or undefined once `waitMs` passes without one. */
-async function recordedRun(dir: string, waitMs: number): Promise<string | undefined> {
+/** The run record naming `pid`, or undefined once `waitMs` passes without one. */
+async function recordedRun(dir: string, pid: number, waitMs: number): Promise<string | undefined> {
   const deadline = Date.now() + waitMs
   for (;;) {
-    if (existsSync(runRecord(dir))) return readFileSync(runRecord(dir), 'utf8')
+    if (existsSync(runRecord(dir))) {
+      const record = readFileSync(runRecord(dir), 'utf8')
+      // A repairing run overwrites the record of the run it repairs, so the PID is what names this run.
+      if ((JSON.parse(record) as { pid?: number }).pid === pid) return record
+    }
     if (Date.now() >= deadline) return undefined
     await new Promise(resolve => setTimeout(resolve, 1))
   }
@@ -716,6 +723,7 @@ it.each([8192, 30])('refuses to run while a run recorded by an exited operation 
   mkdirSync(join(dir, '.plugin-manager'), { recursive: true })
   const record = JSON.stringify({ pid: process.pid, grouped: false })
   writeFileSync(runRecord(dir), record)
+  writeFileSync(`${runRecord(dir)}.lease`, `${process.pid} ${Date.now()}\n`)
   const messages: string[] = []
   const outcome = await runProfilePnpm(context, ['add', './extra'], {
     execution: 'service', outputBytes, onOutput: (text) => { messages.push(text) },
@@ -728,6 +736,68 @@ it.each([8192, 30])('refuses to run while a run recorded by an exited operation 
   expect(outcome.output).toBe(diagnostic.slice(-outputBytes))
   expect(command.run).not.toHaveBeenCalled()
   expect(readFileSync(runRecord(dir), 'utf8')).toBe(record)
+})
+
+it('runs and clears a record whose PID an unrelated live process reused', async () => {
+  const { dir, context } = fixture()
+  treeWait.skip = true
+  mkdirSync(join(dir, '.plugin-manager'), { recursive: true })
+  // The recorded PID is this test process, which is alive but cannot be the recorded run:
+  // the recorder stopped renewing its lease long before this successor acquired the profile lock.
+  writeFileSync(runRecord(dir), JSON.stringify({ pid: process.pid, grouped: false }))
+  writeFileSync(`${runRecord(dir)}.lease`, `${process.pid} ${Date.now() - 60_000}\n`)
+  const outcome = await runProfilePnpm(context, ['add', './extra'], { execution: 'service', outputBytes: 8192 })
+  expect(outcome.exitCode).toBe(0)
+  expect(command.run).toHaveBeenCalledOnce()
+  expect(existsSync(runRecord(dir))).toBe(false)
+  expect(existsSync(`${runRecord(dir)}.lease`)).toBe(false)
+})
+
+it('runs and clears a record whose PID is alive but has no lease beside it', async () => {
+  const { dir, context } = fixture()
+  treeWait.skip = true
+  mkdirSync(join(dir, '.plugin-manager'), { recursive: true })
+  // A record written before renewals existed has none: a live PID alone cannot keep it blocking a successor.
+  writeFileSync(runRecord(dir), JSON.stringify({ pid: process.pid, grouped: false }))
+  const outcome = await runProfilePnpm(context, ['add', './extra'], { execution: 'service', outputBytes: 8192 })
+  expect(outcome.exitCode).toBe(0)
+  expect(command.run).toHaveBeenCalledOnce()
+  expect(existsSync(runRecord(dir))).toBe(false)
+  expect(existsSync(`${runRecord(dir)}.lease`)).toBe(false)
+})
+
+it('runs and clears a record whose lease stamp cannot be read', async () => {
+  const { dir, context } = fixture()
+  treeWait.skip = true
+  mkdirSync(join(dir, '.plugin-manager'), { recursive: true })
+  writeFileSync(runRecord(dir), JSON.stringify({ pid: process.pid, grouped: false }))
+  // Anything that is not this recorder's stamp says nothing about the recorded run.
+  writeFileSync(`${runRecord(dir)}.lease`, 'not a stamp\n')
+  const outcome = await runProfilePnpm(context, ['add', './extra'], { execution: 'service', outputBytes: 8192 })
+  expect(outcome.exitCode).toBe(0)
+  expect(command.run).toHaveBeenCalledOnce()
+  expect(existsSync(runRecord(dir))).toBe(false)
+  expect(existsSync(`${runRecord(dir)}.lease`)).toBe(false)
+})
+
+it('runs a recorded run whose first lease stamp fails to land', async () => {
+  const { dir, context } = fixture()
+  const lease = `${runRecord(dir)}.lease`
+  const { child, observed, spawned } = observingChild(dir, 4242, RECORD_WAIT_MS, () => {
+    rmSync(lease, { recursive: true, force: true })
+  })
+  command.run.mockImplementationOnce(() => {
+    // The renewal path is occupied by a directory, so writing the first stamp fails.
+    mkdirSync(lease, { recursive: true })
+    spawned()
+    return child
+  })
+  const outcome = await runProfilePnpm(context, ['list'], { execution: 'service', outputBytes: 8192 })
+  expect(outcome.exitCode).toBe(0)
+  // A stamp that cannot land shortens this run's protection instead of losing the record it accompanies.
+  expect(JSON.parse(observed.record ?? 'null')).toMatchObject({ pid: 4242 })
+  expect(existsSync(runRecord(dir))).toBe(false)
+  expect(existsSync(lease)).toBe(false)
 })
 
 it('removes the record of a recorded run that stopped and runs', async () => {
@@ -768,7 +838,9 @@ it.each(['cli', 'service'] as const)('records a %s run while it runs and removes
   expect(JSON.parse(observed.record ?? 'null')).toEqual({
     pid: 4242, grouped: execution === 'service' && process.platform !== 'win32',
   })
+  expect(observed.lease).toBe(true)
   expect(existsSync(runRecord(dir))).toBe(false)
+  expect(existsSync(`${runRecord(dir)}.lease`)).toBe(false)
 })
 
 it('records the install that repairs a refused installation', async () => {
@@ -777,14 +849,19 @@ it('records the install that repairs a refused installation', async () => {
   const base = command.run.getMockImplementation() as (...call: unknown[]) => Promise<FakeOutcome> & FakeChild
   const repair = observingChild(dir, 4343)
   command.run.mockImplementation((...call: unknown[]) => {
-    if (!(call[1] as readonly string[]).includes('--config.lockfile=false')) return base(...call)
+    if (!(call[1] as readonly string[]).includes('--config.lockfile=false')) {
+      // The repaired run has its own child PID, so its renewal is the one the repair reuses.
+      return Object.assign(base(...call), { pid: 4242 })
+    }
     repair.spawned()
     return repair.child
   })
   const outcome = await runProfilePnpm(context, ['add', 'incompatible'], { execution: 'service', outputBytes: 8192 })
   expect(outcome.exitCode).toBe(1)
   expect(JSON.parse(repair.observed.record ?? 'null')).toEqual({ pid: 4343, grouped: false })
+  expect(repair.observed.lease).toBe(true)
   expect(existsSync(runRecord(dir))).toBe(false)
+  expect(existsSync(`${runRecord(dir)}.lease`)).toBe(false)
 })
 
 it('terminates a run that stopped printing and reports the silence bound', async () => {
