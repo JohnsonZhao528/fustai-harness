@@ -60,19 +60,84 @@ export class AgentPresetRegistry extends TypertRemoteService {
   private readonly generations = new Map<ScopeKey, Generation>()
   private readonly bindings = new WeakMap<ScopeKey, Binding>()
   private readonly switches = new Map<string, Promise<unknown>>()
+  /** Profile entry whose patch stores `selectedDefault`; undefined when no Loader entry owns this registry. */
+  private readonly entryId: string | undefined
+  /** Stale selections already logged, so roster polling reports each value once. */
+  private readonly reported = new Set<string>()
+  private repairs: Promise<void> = Promise.resolve()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'agentPresets')
     this.owner = ctx
+    this.entryId = ctx.fiber.entry?.options.id
     ctx.sessionProjections.register(agentPresetProjectionDefinition)
     ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
     ctx.on('session/event', (session, event) => {
       if (event.type === 'agent-preset/selected') ctx.emit('agent-preset/selected', session.id, event.data.agentPreset)
     })
+    // Presets declare through the same tree, so a saved selection is judged once that tree settles,
+    // and again whenever Settings or a reloaded patch changes it.
+    ctx.loader.await().then(() => { this.repair() }, (error: unknown) => {
+      this.owner.logger.warn(`agent preset selectedDefault check: ${String(error)}`)
+    })
+    ctx.on('loader/volatile-update', (paths) => {
+      if (paths.some(path => path[0] === 'selectedDefault')) this.repair()
+    })
   }
 
-  /** Default preset for a subsequently created session. */
-  get defaultId(): string { return this.config.selectedDefault.get() ?? this.config.default }
+  /**
+   * Default preset for a subsequently created session.
+   *
+   * A saved selection that names no declared preset — left behind when the bundle
+   * that declared it was removed — does not decide session creation: the deployment
+   * default is used instead, and the saved value is rewritten through Settings when
+   * this registry has a profile entry to write to.
+   */
+  get defaultId(): string {
+    const selected = this.config.selectedDefault.get()
+    if (selected === undefined) return this.config.default
+    if (this.definitions.has(selected)) return selected
+    this.reportStale(selected, `using default ${this.config.default}`)
+    return this.config.default
+  }
+
+  /** Queue one saved-default check behind any in-flight one. */
+  private repair(): void {
+    this.repairs = this.repairs
+      .then(() => this.repairSelectedDefault())
+      .catch((error: unknown) => { this.owner.logger.warn(`agent preset selectedDefault repair: ${String(error)}`) })
+  }
+
+  /**
+   * Save the deployment default over a selection that names no declared preset, so the
+   * residue costs one startup instead of permanently blocking every new session.
+   */
+  private async repairSelectedDefault(): Promise<void> {
+    const selected = this.config.selectedDefault.get()
+    if (selected === undefined || this.entryId === undefined || this.definitions.has(selected)) return
+    const fallback = this.config.default
+    const settings = this.ctx.get('settings')
+    if (settings === undefined) {
+      this.reportStale(selected, `no settings service to save default ${fallback}`)
+      return
+    }
+    if (!this.definitions.has(fallback)) {
+      this.reportStale(selected, `default ${fallback} is not declared either`)
+      return
+    }
+    await settings.update(this.entryId, { selectedDefault: fallback })
+    this.owner.logger.warn(`agent preset selectedDefault ${selected} is not declared; saved ${fallback}`)
+  }
+
+  /** Report a selection that names no declared preset, once per value.
+   * @param selected - the stale selection.
+   * @param resolution - what the registry did in its place.
+   */
+  private reportStale(selected: string, resolution: string): void {
+    if (this.reported.has(selected)) return
+    this.reported.add(selected)
+    this.owner.logger.warn(`agent preset selectedDefault ${selected} is not declared; ${resolution}`)
+  }
 
   /** Register and eagerly load a definition; activation failure remains visible in the roster.
    * @param definition Parsed configuration supplied by the declaring plugin.

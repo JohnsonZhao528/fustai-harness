@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import { entryListProblem } from '../src/index.ts'
@@ -223,6 +223,7 @@ it('resolves the saved default over the deployment default, and drops a removed 
   const ctx = await harness({ live: true })
   contexts.push(ctx)
   const live = liveRegistries.get(ctx)!
+  await declare(ctx, contribution('minimal'))
   await live.update({ selectedDefault: 'minimal' })
   expect(ctx.agentPresets.defaultId).toBe('minimal')
   await live.replace({ default: 'standard' })
@@ -241,6 +242,55 @@ it('ignores a retired modeSelectionEnabled field in the user patch', async () =>
   expect((await ctx.agentPresets.remoteExportList()).presets.find(row => row.id === 'minimal')?.isDefault).toBe(true)
   // Neither read nor rewritten: the raw entry keeps the key it was loaded with.
   expect(live.entry.options.config).toMatchObject({ selectedDefault: 'minimal', modeSelectionEnabled: false })
+})
+
+it('keeps new sessions on the deployment default once the saved preset is uninstalled', async () => {
+  const ctx = await harness({ live: true })
+  contexts.push(ctx)
+  const live = liveRegistries.get(ctx)!
+  const uninstalled = await declare(ctx, contribution('creative-video-designer'))
+  await declare(ctx, contribution('standard'))
+  await live.update({ selectedDefault: 'creative-video-designer' })
+  expect(ctx.agentPresets.defaultId).toBe('creative-video-designer')
+  const warn = vi.spyOn(live.entry.fiber!.ctx.logger, 'warn').mockImplementation(() => {})
+
+  await uninstalled.dispose()
+
+  expect(ctx.agentPresets.defaultId).toBe('standard')
+  expect(await ctx.agentPresets.resolve()).toEqual({ id: 'standard' })
+  const agent = await agentOn(ctx, 'after-uninstall')
+  expect(ctx.tools.schemas(agent).map(row => row.name)).toEqual(['standard'])
+  const roster = await ctx.agentPresets.remoteExportList()
+  expect(roster.presets.filter(row => row.isDefault).map(row => row.id)).toEqual(['standard'])
+  expect(warn.mock.calls.map(row => String(row[0]))
+    .some(line => line.includes('creative-video-designer') && line.includes('not declared'))).toBe(true)
+})
+
+it('saves the deployment default over a stale saved preset exactly once', async () => {
+  const ctx = await harness({ live: true })
+  contexts.push(ctx)
+  const live = liveRegistries.get(ctx)!
+  await declare(ctx, contribution('standard'))
+  await declare(ctx, contribution('minimal'))
+  const writes: Array<[string, object]> = []
+  ctx.provide('settings', {
+    configure: () => () => {},
+    update: async (entry: string, patch: Record<string, unknown>) => {
+      writes.push([entry, patch])
+      await live.update(patch)
+    },
+  } as never)
+
+  await live.update({ selectedDefault: 'creative-video-designer' })
+
+  await vi.waitFor(() => { expect(writes.map(row => row[1])).toEqual([{ selectedDefault: 'standard' }]) })
+  expect(writes.map(row => row[0])).toEqual([live.entry.options.id])
+  await vi.waitFor(() => { expect(ctx.agentPresets.defaultId).toBe('standard') })
+  // A saved selection that does resolve is the user's choice and is never rewritten.
+  await live.update({ selectedDefault: 'minimal' })
+  await new Promise<void>((resolve) => { setImmediate(resolve) })
+  expect(ctx.agentPresets.defaultId).toBe('minimal')
+  expect(writes).toHaveLength(1)
 })
 
 it('keeps its own instance off the generated Settings pages', () => omitsGeneratedPage(async (ctx) => {

@@ -13,6 +13,6 @@ export interface AgentPreset {
 export interface Config {
   /** Deployment default when the caller omits a preset. */
   default: string
-  /** User-selected default; edited through Settings. */
+  /** User-selected default; edited through Settings. A value naming no declared preset falls back to {@link Config.default}. */
   selectedDefault: Volatile<string | undefined>
 }
