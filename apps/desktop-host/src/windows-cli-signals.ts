@@ -16,6 +16,12 @@ export async function installWindowsCliSignals(): Promise<void> {
     return 0
   }, koffi.pointer(type))
   const install = kernel.func('int __stdcall SetConsoleCtrlHandler(DshCliConsoleHandler *handler, int add)')
+  // The ignore-CTRL_C attribute suppresses CTRL_C_EVENT delivery to every handler, and a CLI can
+  // inherit it from its parent; clear it before registering. CTRL_BREAK_EVENT is unaffected.
+  if (!install(null, 0)) {
+    koffi.unregister(handler)
+    throw new Error('desktop CLI: cannot re-enable Windows console interrupts')
+  }
   if (!install(handler, 1)) {
     koffi.unregister(handler)
     throw new Error('desktop CLI: cannot register the Windows console handler')
