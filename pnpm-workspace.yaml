@@ -18,6 +18,12 @@ overrides:
   'extract-zip>yauzl': '3.4.0'
   '@deepseek-ai/cosmokit': 'link:vendor/cosmokit'
   '@deepseek-ai/schemastery': 'link:vendor/schemastery'
+  # Every sharp major carries its own `libvips-42.dll` under the same file name.
+  # Importing `@huggingface/transformers` loads its 0.34 copy before
+  # `dsh-attachment-local` needs its own, so the second native load fails with
+  # `ERR_DLOPEN_FAILED: The specified procedure could not be found` and every
+  # inbound image is rejected. Keep one sharp version in the graph.
+  '@huggingface/transformers>sharp': '0.35.5'
 
 peerDependencyRules:
   allowedVersions:
