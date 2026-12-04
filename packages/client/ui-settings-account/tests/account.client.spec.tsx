@@ -96,7 +96,7 @@ it.each([en, zh])('renders account cards without inventing profile data', async 
   mount({ status: 'credential-stored', attempt: null }, copy)
   expect(screen.getByText(copy.signedIn)).toBeTruthy()
   expect(screen.getAllByText(copy.loading)).toHaveLength(1)
-  expect(screen.queryByRole('button', { name: copy.signOut })).toBeNull()
+  expect(screen.getByRole('button', { name: copy.signOut }).hasAttribute('disabled')).toBe(false)
   await expect(`${screen.getByRole('region').textContent}\n`).toMatchFileSnapshot(`./expected/account-${copy === en ? 'en' : 'zh'}.txt`)
 })
 
@@ -134,6 +134,28 @@ it.each([en, zh].flatMap(copy => ([false, true, 'unknown'] as const).map(running
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: copy.signOut })) })
   expect(signOut).toHaveBeenCalledOnce()
   expect(screen.queryByRole('menu')).toBeNull()
+})
+
+it.each([en, zh].flatMap(copy => ([false, true, 'unknown'] as const).map(running => ({ copy, running }))))('confirms settings sign-out with task impact $running', async ({ copy, running }) => {
+  const signOut = vi.fn(() => Promise.resolve())
+  const operations = mount({ status: 'credential-stored', attempt: null }, copy)
+  cleanup()
+  render(<AccountSection {...({} as GlobalStandardProps)} {...operations} signOut={signOut}
+    hasRunningAccountTasks={async () => { if (running === 'unknown') throw new Error('offline'); return running }}
+    useAccount={selector => selector(operations.hooks.account.getSnapshot())}
+    useTheme={selector => selector(operations.hooks.theme.getSnapshot())} close={() => {}}
+    t={key => key in copy ? copy[key as AccountKey] : key} />)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: copy.signOut })) })
+  expect(signOut).not.toHaveBeenCalled()
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByText(running === 'unknown' ? copy.signOutUnknownDescription : running ? copy.signOutRunningDescription : copy.signOutDescription)).toBeTruthy()
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: copy.cancel })) })
+  expect(signOut).not.toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: copy.signOut })) })
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: copy.signOut })) })
+  expect(signOut).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it.each([en, zh])('updates the Settings menu keycaps and accessible combination from its owner', async (copy) => {

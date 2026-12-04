@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.3.1/mobile-plugin-identity/guide.md
+/:
+  en: 4d542fa48119021b
+  zh: 7c61901e4f3f25d7
+/fustai-harness-replaces-the-remote-sidebar-entry:
+  en: 189cfe73837663c2
+  zh: f4f5b2320220e629
+/fustai-harness-replaces-the-remote-sidebar-entry/change:
+  en: c36544b56db58f26
+  zh: d136c7c9f9e53a64
+/fustai-harness-replaces-the-remote-sidebar-entry/migration:
+  en: 7869f77c0def7570
+  zh: f7eac9865e0da0bc

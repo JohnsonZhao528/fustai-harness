@@ -290,7 +290,9 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('settings.section', () => {
     let unregister: (() => void) | undefined
     const update = () => {
-      if (snapshot.view?.status === 'credential-stored') {
+      // Once the Host state is known the page stays registered, so signing out leaves the
+      // sign-in card in place instead of dropping the whole section out of Settings.
+      if (snapshot.view !== undefined) {
         unregister ??= ctx.slots.register({
           name: 'settings.section', id: 'account', order: -10, label: () => t('nav'),
           locale: 'settings.account', inject: () => operations,

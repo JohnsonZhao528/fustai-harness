@@ -70,6 +70,19 @@ it('registers the account launcher in a plain browser without the Desktop-only s
   }
 }, 60_000)
 
+it('keeps the account settings section registered after sign-out', async ({ start }) => {
+  const c = await start()
+  const section = () => c.ctx.slots.entries('settings.section').find(entry => entry.options.id === 'account')
+  const registered = section()
+  expect(operations(c).hooks.account.getSnapshot().view?.status).toBe('signed-out')
+  expect(registered).toBeDefined()
+  c.mock.streams.push('account/watch', stored)
+  await vi.waitFor(() => { expect(operations(c).hooks.account.getSnapshot().view?.status).toBe('credential-stored') })
+  c.mock.streams.push('account/watch', view)
+  await vi.waitFor(() => { expect(operations(c).hooks.account.getSnapshot().view?.status).toBe('signed-out') })
+  expect(section()).toBe(registered)
+}, 60_000)
+
 it('shares account actions across seats, publishes dialog ownership, and opens contextual support', async ({ start }) => {
   vi.stubGlobal(CONTACT_CONFIG_GLOBAL, { contactFormUrl: 'https://example.test/form/?prefill_device_model=old&hide_device_model=1', contactSource: 'harness' })
   const open = vi.spyOn(window, 'open').mockReturnValue(null)

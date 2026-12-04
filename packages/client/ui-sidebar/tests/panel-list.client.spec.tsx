@@ -176,6 +176,14 @@ describe('sidebar global panels', () => {
     }
   })
 
+  it.each([false, true])('renders the panel navigation above the New Session control with collapsed=%s', async (collapsed) => {
+    const { runtime, locale, view } = await bench(collapsed)
+    await mountPanels(runtime, locale)
+    const navigation = await view.findByRole('navigation', { name: 'Global panels' })
+    const newSession = view.getAllByRole('button', { name: 'New session' }).at(-1)!
+    expect(navigation.compareDocumentPosition(newSession) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  })
+
   it('keeps registration order when panel rows have equal order', async () => {
     const { runtime, locale, view } = await bench()
     await mountPanels(runtime, locale, 20)

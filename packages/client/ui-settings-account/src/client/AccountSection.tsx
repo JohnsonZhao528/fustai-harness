@@ -1,4 +1,4 @@
-/** Account settings renders safe Host state and explicit login actions. */
+/** Account settings renders safe Host state, explicit login actions and sign-out. */
 import { useState } from 'react'
 import { Button, IconRightUpOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { AccountDetails, AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
@@ -8,6 +8,7 @@ import type { PlatformPages } from './platform-pages.ts'
 import { AccountAvatar } from './AccountAvatar.tsx'
 import type { AccountAvatarSnapshot } from './account-avatar.ts'
 import { authorizeUrlWithTheme } from './authorize-url.ts'
+import { SignOutDialog } from './SignOutDialog.tsx'
 import type { BonusNotice } from './bonus-notices.ts'
 import css from './AccountSection.module.css'
 
@@ -88,11 +89,14 @@ export interface AccountSectionInjected {
 export type AccountSectionProps =
   PropsRuntime<'settings.section'> & PropsLocale<'settings.account'> & InjectFace<AccountSectionInjected>
 /** @param props - localized actions and account subscription. @returns account settings UI. */
-export function AccountSection({ t, useAccount, useTheme, start, cancel, avatarFailed }: AccountSectionProps) {
+export function AccountSection({
+  t, useAccount, useTheme, start, cancel, avatarFailed, signOut, hasRunningAccountTasks,
+}: AccountSectionProps) {
   const { view: state, details, avatar, failed: streamFailed } = useAccount(value => value)
   const colorScheme = useTheme(snapshot => snapshot.active.colorScheme)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [signOutImpact, setSignOutImpact] = useState<boolean | 'unknown' | undefined>()
   const profile = details?.profile?.status === 'ready' ? details.profile.value : undefined
   const attempt = state?.attempt
   const active = attempt !== null && attempt !== undefined
@@ -102,6 +106,14 @@ export function AccountSection({ t, useAccount, useTheme, start, cancel, avatarF
     setBusy(true)
     setFailed(false)
     try { await action() } catch { setFailed(true) } finally { setBusy(false) }
+  }
+  // Opening the confirmation reads the task impact first, so an unreachable Host still
+  // confirms through the unknown wording rather than silently refusing the click.
+  const requestSignOut = async () => {
+    setBusy(true)
+    try { setSignOutImpact(await hasRunningAccountTasks()) }
+    catch (_error) { setSignOutImpact('unknown') }
+    finally { setBusy(false) }
   }
   const status = failed || streamFailed || attempt?.phase === 'failed' ? t('failed')
     : attempt?.phase === 'expired' ? t('expired')
@@ -137,6 +149,9 @@ export function AccountSection({ t, useAccount, useTheme, start, cancel, avatarF
           {t('accountInfo')}<IconRightUpOutlineRegular size={12} />
         </a>}
       </div>
+      {signedIn && !active && <div className={css.actions}>
+        <Button variant="outline" disabled={busy} onClick={() => { void requestSignOut() }}>{t('signOut')}</Button>
+      </div>}
       {active && <div className={css.actions}>
         {attempt.authorizeUrl && <a className={css.linkButton} href={authorizeUrlWithTheme(attempt.authorizeUrl, colorScheme)}
           target="_blank" rel="noreferrer">
@@ -145,6 +160,8 @@ export function AccountSection({ t, useAccount, useTheme, start, cancel, avatarF
         <Button variant="outline" disabled={busy || attempt.phase === 'committing'}
           onClick={() => { void run(() => cancel(attempt.id)) }}>{t('cancel')}</Button>
       </div>}
+      {signOutImpact !== undefined && <SignOutDialog running={signOutImpact} signOut={signOut}
+        close={() => { setSignOutImpact(undefined) }} t={t} />}
     </section>
   )
 }
