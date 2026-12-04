@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   afterClaim: undefined as ((claim: string) => Promise<void>) | undefined,
   claimFailure: undefined as string | undefined,
   claimRemovalFails: false,
+  leaseWriteFailures: 0,
   lockRemovalFails: false,
   lockPermissionFailures: 0,
   releaseLockBeforeProbe: false,
@@ -65,6 +66,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         await state.afterClaim?.(String(path))
         return
       }
+      if (state.leaseWriteFailures > 0 && String(path).endsWith('.lock.lease')) {
+        state.leaseWriteFailures -= 1
+        throw Object.assign(new Error('EIO: injected lease failure'), { code: 'EIO' })
+      }
       if (state.lockPermissionFailures > 0 && String(path).endsWith('.lock')) {
         state.lockPermissionFailures -= 1
         if (state.releaseLockBeforeProbe) await actual.rm(String(path))
@@ -83,6 +88,7 @@ afterEach(async () => {
   state.afterClaim = undefined
   state.claimFailure = undefined
   state.claimRemovalFails = false
+  state.leaseWriteFailures = 0
   state.lockRemovalFails = false
   state.lockPermissionFailures = 0
   state.releaseLockBeforeProbe = false
@@ -125,6 +131,19 @@ function probeExited(pids: readonly number[] = [EXITED_PID], responses = Infinit
 /** The lock record a holder writes. */
 function record(pid: number): string {
   return `${String(pid)}\n`
+}
+
+/** One lease stamp: the renewing PID and the time it wrote it. */
+function lease(pid: number, renewedAt: number): string {
+  return `${String(pid)} ${String(renewedAt)}\n`
+}
+
+/** A renewal past the protocol's stale window, so its lock is recoverable while its PID stays taken. */
+const STALE_WINDOW_MS = 1_500
+
+/** Read the renewal stamp this process last wrote beside `target`. */
+async function leaseStamp(target: string): Promise<number> {
+  return Number(/ (\d+)\n$/.exec(await readFile(`${target}.lock.lease`, 'utf8'))?.[1])
 }
 
 /** Resolve once the lockfile exists, so contention is measured against a held lock. */
@@ -351,6 +370,90 @@ describe('withFileLock', () => {
     expect(await readdir(dir)).toEqual([])
   })
 
+  it('takes over a lock whose PID a live process reused after its lease lapsed', async () => {
+    // A reboot or a reused PID leaves the probe reporting the crashed holder as alive, which is the case
+    // only the renewal window can recover.
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await writeFile(`${target}.lock`, record(process.ppid))
+    await writeFile(`${target}.lock.lease`, lease(process.ppid, Date.now() - STALE_WINDOW_MS - 500))
+
+    await expect(withFileLock(target, async () => 'acquired', { waitMs: 5_000 })).resolves.toBe('acquired')
+    expect(warn.mock.calls.map(call => String(call[0])).join('\n')).toMatch(/stopped renewing its lease/)
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('waits for a live holder whose lease is current', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, record(process.ppid))
+    await writeFile(`${target}.lock.lease`, lease(process.ppid, Date.now()))
+    const operation = vi.fn(async () => {})
+
+    await expect(withFileLock(target, operation, { waitMs: 50 })).rejects.toThrow(/holds it$/)
+    expect(operation).not.toHaveBeenCalled()
+    expect((await readdir(dir)).sort()).toEqual(['document.lock', 'document.lock.lease'])
+  })
+
+  it('ignores a renewal that names a process other than the recorded holder', async () => {
+    // A stamp from this contender's own earlier lock generation proves nothing about the holder in place.
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, record(process.ppid))
+    await writeFile(`${target}.lock.lease`, lease(process.pid, Date.now() - STALE_WINDOW_MS - 500))
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/holds it$/)
+    expect(await readFile(`${target}.lock`, 'utf8')).toBe(record(process.ppid))
+  })
+
+  it('ignores a renewal file that is not a complete stamp', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, record(process.ppid))
+    await writeFile(`${target}.lock.lease`, `${String(process.ppid)}\n`)
+
+    await expect(withFileLock(target, async () => {}, { waitMs: 50 })).rejects.toThrow(/holds it$/)
+  })
+
+  it('renews its lease while a long operation holds the lock', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    const stamps: number[] = []
+    await withFileLock(target, async () => {
+      for (let tick = 0; tick < 3; tick += 1) {
+        await new Promise(resolve => setTimeout(resolve, STALE_WINDOW_MS / 5))
+        stamps.push(await leaseStamp(target))
+      }
+    })
+    expect(stamps.every(stamp => Number.isFinite(stamp))).toBe(true)
+    expect(Math.max(...stamps)).toBeGreaterThan(Math.min(...stamps))
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('keeps holding the lock when a renewal write fails', async () => {
+    state.leaseWriteFailures = 1
+    const dir = await scratch()
+    const target = join(dir, 'document')
+
+    await expect(withFileLock(target, async () => 'acquired')).resolves.toBe('acquired')
+    expect(await readdir(dir)).toEqual([])
+  })
+
+  it('takes the lock when the abandoned holder releases it during this takeover claim', async () => {
+    probeExited()
+    const dir = await scratch()
+    const target = join(dir, 'document')
+    await writeFile(`${target}.lock`, record(EXITED_PID))
+    state.afterClaim = async () => {
+      state.afterClaim = undefined
+      await rm(`${target}.lock`)
+    }
+
+    await expect(withFileLock(target, async () => 'acquired', { waitMs: 5_000 })).resolves.toBe('acquired')
+    expect(await readdir(dir)).toEqual([])
+  })
+
   it.each([
     ['a live holder', () => record(process.ppid)],
     ['this process', () => record(process.pid)],
@@ -423,7 +526,7 @@ describe('withFileLock', () => {
     state.lockRemovalFails = true
     const operation = vi.fn(async () => {})
 
-    await expect(withFileLock(target, operation, { waitMs: 50 })).rejects.toThrow(/timed out waiting for the writer lock/)
+    await expect(withFileLock(target, operation, { waitMs: 50 })).rejects.toThrow(/left it behind; it is not holding the lock any longer$/)
     expect(operation).not.toHaveBeenCalled()
   })
 

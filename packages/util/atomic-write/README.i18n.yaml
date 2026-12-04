@@ -24,11 +24,11 @@
   en: d64310dd9530f61e
   zh: 74f4d5944ee83b59
 /deepseek-ai-dsh-atomic-write/use-this-package/coordinating-writers:
-  en: 77c865c1f78d2a0c
-  zh: 5a91874c352c6f18
+  en: 9cf891a6e0a9632d
+  zh: 254d5e62321a63a8
 /deepseek-ai-dsh-atomic-write/use-this-package/failures-to-plan-for:
-  en: a8292aa69d7f909c
-  zh: 60d8403fa6e04d17
+  en: f57c1a2cdf7c1b3a
+  zh: 28e9d2cde0623e12
 /deepseek-ai-dsh-atomic-write/understand-the-implementation:
   en: 93b537308f7c88c7
   zh: 282e0d2042aeb1be
@@ -36,11 +36,11 @@
   en: 97d03449ccff7732
   zh: 97acaa3a5685eaf0
 /deepseek-ai-dsh-atomic-write/understand-the-implementation/write-path:
-  en: 9b84481fd4a97a49
-  zh: 09e25c77eb5e53fb
+  en: eb682cb1663339e3
+  zh: e7c483d6ff021363
 /deepseek-ai-dsh-atomic-write/understand-the-implementation/why-the-swap-stays-safe:
-  en: 784e985c1fb3a25e
-  zh: 4afda1b9bf5f29cc
+  en: 1b25c6fe0eb9b45b
+  zh: 8b9cd244494fa929
 /deepseek-ai-dsh-atomic-write/further-exploration:
   en: 16ece9b754f7fff6
   zh: 2456fe14cc5a658b
@@ -51,8 +51,8 @@
   en: 815e93723a98919c
   zh: 921da870f67e4033
 /deepseek-ai-dsh-atomic-write/known-limitations-and-deferred-work:
-  en: 104634e4d7e7563c
-  zh: e0a11fffc0544d4a
+  en: 463077bb7bbf9665
+  zh: 1424c7c42c332068
 /deepseek-ai-dsh-atomic-write/known-limitations-and-deferred-work/dev-note:
   en: d3461ceeaf041974
   zh: f59df2adbf52fed9

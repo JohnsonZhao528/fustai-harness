@@ -11,7 +11,8 @@
  * writers of one file through a `wx`-created `<file>.lock` sibling, so a
  * read-modify-write cycle can never resurrect a state another writer just
  * replaced; readers stay lock-free because the rename commit is atomic. A lock
- * whose recorded holder process no longer exists is taken over.
+ * whose recorded holder stopped maintaining it — a process that no longer exists, or one whose renewal
+ * lease has lapsed — is taken over, and the evidence for it is logged.
  * @module @deepseek-ai/dsh-atomic-write
  */
 
@@ -113,13 +114,24 @@ async function isLockContention(error: unknown, lockPath: string): Promise<boole
   }
 }
 
-/** Whether the holder a `<pid>\n` record names is proven gone: a signal probe finds no such process. */
-function holderExited(record: string): boolean {
+/**
+ * The PID a recoverable record names, or undefined for any other content. A record is recoverable only
+ * when it is exactly one decimal PID followed by one newline.
+ * @param record Lock contents.
+ */
+function recordPid(record: string): number | undefined {
   // Any other content is being written or was cut short, which proves nothing about its holder.
-  if (!/^\d+\n$/.test(record)) return false
+  if (!/^\d+\n$/.test(record)) return undefined
   const pid = Number(record.trim())
   // PID 0 addresses the caller's process group, and the probe accepts only positive int32 PIDs.
-  if (pid === 0 || pid > 0x7fffffff) return false
+  return pid === 0 || pid > 0x7fffffff ? undefined : pid
+}
+
+/**
+ * Whether a signal probe finds no such process; a record naming this process is never taken over.
+ * @param pid Process identifier from a lock record.
+ */
+function processAbsent(pid: number): boolean {
   // This process is running; a runtime whose probe cannot see itself must not take over its own lock.
   if (pid === process.pid) return false
   try {
@@ -129,6 +141,86 @@ function holderExited(record: string): boolean {
     // EPERM means the process exists under another user.
     return (error as NodeJS.ErrnoException).code === 'ESRCH'
   }
+}
+
+/**
+ * Lease cadence. A holder stamps `${pid} ${epochMs}` into `<lock>.lease` while its operation runs, and a
+ * contender calls the lock abandoned once a full stale window passes without a newer stamp. These stay
+ * robustness invariants of the cross-process write protocol rather than deployment tunables: the renewal
+ * rate is set by how long a stalled event loop may look dead, and the stale window leaves six missed
+ * renewals of margin, so neither number is a value a caller has a reason to vary.
+ */
+const LEASE_RENEW_MS = 250
+const LEASE_STALE_MS = 1_500
+
+/** Path of the renewal file that accompanies one writer lock. */
+function leasePath(lockPath: string): string {
+  return `${lockPath}.lease`
+}
+
+/**
+ * Stamp this holder's renewal beside the lock it holds.
+ * @param path Renewal path for the held lock.
+ * @returns Whether the stamp reached disk; a missed renewal only shortens this holder's protection,
+ * because the lock file itself remains the claim.
+ */
+async function renewLease(path: string): Promise<boolean> {
+  try {
+    await writeFile(path, `${process.pid} ${Date.now()}\n`, { mode: 0o600, flush: true })
+    return true
+  } catch (error) {
+    // A renewal the host refuses leaves the lock intact; the next tick retries it.
+    void error
+    return false
+  }
+}
+
+/**
+ * The time the recorded holder last renewed its lease, or undefined when no usable stamp names it. A stamp
+ * for another PID belongs to a different lock generation and proves nothing about this one.
+ * @param lockPath Writer lock path whose renewal file is read.
+ * @param holder Process identifier from the lock record.
+ */
+async function leaseRenewedAt(lockPath: string, holder: number): Promise<number | undefined> {
+  const record = await readFile(leasePath(lockPath), 'utf8').catch(() => undefined)
+  const stamp = /^(\d+) (\d+)\n$/.exec(record ?? '')
+  return stamp !== null && Number(stamp[1]) === holder ? Number(stamp[2]) : undefined
+}
+
+/** Evidence that the process a lock record names no longer maintains it. */
+interface LockAbandonment {
+  /** Process identifier in the lock record. */
+  pid: number
+  /** Whether the PID is absent, or present while the lease it was renewing has lapsed. */
+  reason: 'holder-exited' | 'lease-expired'
+}
+
+/**
+ * Why the lock names no live holder, or undefined while one maintains it.
+ *
+ * The lease verdict recovers the case a PID probe cannot prove: a machine rebooted or an unrelated process
+ * reused the PID of a crashed holder, so the probe keeps reporting the holder as alive and the lock outlives
+ * every successor's patience. A process that never claimed the lock never renews its lease either, so the
+ * lease lapses and the lock becomes recoverable.
+ * @param lockPath Writer lock path whose record and renewal file are read.
+ * @param record Lock contents.
+ */
+async function lockAbandonment(lockPath: string, record: string): Promise<LockAbandonment | undefined> {
+  const pid = recordPid(record)
+  if (pid === undefined) return undefined
+  if (processAbsent(pid)) return { pid, reason: 'holder-exited' }
+  const renewedAt = await leaseRenewedAt(lockPath, pid)
+  return renewedAt !== undefined && Date.now() - renewedAt >= LEASE_STALE_MS ? { pid, reason: 'lease-expired' } : undefined
+}
+
+/**
+ * Report the holder a contender removed and the evidence for it, so a recovered lock is never silent.
+ * @param lockPath Writer lock path that was removed.
+ * @param abandoned Holder and evidence recorded by {@link lockAbandonment}.
+ */
+function reportTakeover(lockPath: string, abandoned: LockAbandonment): void {
+  console.warn(`atomic-write: removed the stale lock ${lockPath}; process ${abandoned.pid} `
+    + (abandoned.reason === 'holder-exited' ? 'is not running' : 'stopped renewing its lease'))
 }
 
 /** The lock file's content, or undefined when it cannot be read. */
@@ -143,18 +235,18 @@ async function readLockRecord(lockPath: string): Promise<string | undefined> {
 }
 
 /**
- * Remove the lock when its recorded holder exited. Contenders that read the
+ * Remove the lock when no live holder maintains it. Contenders that read the
  * same record serialize on a claim file named after it. Under the claim, the
- * claimant re-reads the lock and probes its PID again, and removes it only
- * when it still holds that record and that PID is still gone: the record's
- * holder can no longer release it, and no other contender can remove it
- * without the claim, so a removal never deletes a lock another contender
- * acquired after the dead holder's, including one whose holder reused the PID.
- * @returns Whether this call removed the dead holder's lock.
+ * claimant re-reads the lock and re-checks the abandonment, and removes it only
+ * when it still holds that record and that record is still abandoned: the
+ * record's holder can no longer release it, and no other contender can remove
+ * it without the claim, so a removal never deletes a lock another contender
+ * acquired after the abandoned holder's. The holder's renewal file goes with it.
+ * @returns Whether this call removed the abandoned holder's lock.
  */
-async function takeOverExitedLock(lockPath: string): Promise<boolean> {
+async function takeOverAbandonedLock(lockPath: string): Promise<boolean> {
   const record = await readLockRecord(lockPath)
-  if (record === undefined || !holderExited(record)) return false
+  if (record === undefined || await lockAbandonment(lockPath, record) === undefined) return false
   const claim = `${lockPath}.takeover-${createHash('sha256').update(record).digest('hex').slice(0, 16)}`
   try {
     await writeFile(claim, `${process.pid}\n`, { mode: 0o600, flag: 'wx' })
@@ -165,7 +257,10 @@ async function takeOverExitedLock(lockPath: string): Promise<boolean> {
     throw error
   }
   try {
-    if (await readLockRecord(lockPath) !== record || !holderExited(record)) return false
+    const current = await readLockRecord(lockPath)
+    // A live process reused the PID, or resumed renewing, while this contender reached its claim.
+    const abandoned = current === undefined || current !== record ? undefined : await lockAbandonment(lockPath, current)
+    if (abandoned === undefined) return false
     try {
       await rm(lockPath, { force: true })
     } catch (error) {
@@ -173,12 +268,42 @@ async function takeOverExitedLock(lockPath: string): Promise<boolean> {
       void error
       return false
     }
+    await rm(leasePath(lockPath), { force: true })
+    reportTakeover(lockPath, abandoned)
     return true
   } finally {
     await rm(claim, { force: true }).catch((error: unknown) => {
       // A claim left behind names a record that is no longer the lock, so it blocks no later takeover.
       void error
     })
+  }
+}
+
+/** Handle that stops lease renewal and clears the renewal file when the operation returns. */
+interface LockLease {
+  release: () => Promise<void>
+}
+
+/**
+ * Renew this holder's lease until its operation returns. The lock record keeps its historical one-line PID
+ * format so an older build still reads and recovers it; the renewal stamp lives beside it, which bounds a
+ * residual lock by {@link LEASE_STALE_MS} instead of by whether the recorded PID happens to be free.
+ * @param lockPath Writer lock path already held by this process.
+ */
+function startLease(lockPath: string): LockLease {
+  const path = leasePath(lockPath)
+  let pending: Promise<boolean> | undefined
+  const renew = (): void => { pending = renewLease(path) }
+  renew()
+  const timer = setInterval(renew, LEASE_RENEW_MS)
+  timer.unref()
+  return {
+    release: async () => {
+      // Stop renewing, let the last stamp land, then clear the file so a short operation leaves nothing behind.
+      clearInterval(timer)
+      await pending
+      await rm(path, { force: true })
+    },
   }
 }
 
@@ -224,14 +349,18 @@ export interface FileLockOptions {
  * contention only when a fresh `lstat` confirms the lock path exists, covering
  * Windows exclusive-create behavior. Windows retries one unconfirmed EPERM
  * because the holder can release before the probe; a repeated unconfirmed
- * permission error is rethrown. The lock records its holder's PID. A contender
+ * permission error is rethrown. The lock records its holder's PID, and the holder
+ * renews a sibling `<filename>.lock.lease` while its operation runs. A contender
  * removes the lock and retries at once when no process with that PID exists
- * (`ESRCH`); any other lock, including one whose holder exists under another
- * user (`EPERM`) or whose record is incomplete, is waited for. Contention backs
- * off exponentially and times out after the deadline. A holder whose PID a
- * live process reused keeps its lock until an operator removes it. Takeover
- * proves only that the recorded process exited: an operation that starts other
- * writers must stop them with it or leave its successor a way to find them.
+ * (`ESRCH`), or when the PID is present but that lock has gone one stale window
+ * without a renewal, which is the only way to recover a lock whose PID a live
+ * unrelated process reused. Any other lock, including one whose holder exists
+ * under another user (`EPERM`) or whose record is incomplete, is waited for.
+ * Contention backs off exponentially and times out after the deadline, and a
+ * timeout names whether a process is holding the lock or left it behind. Takeover
+ * proves only that the recorded process stopped maintaining it: an operation that
+ * starts other writers must stop them with it or leave its successor a way to find
+ * them.
  * PIDs are compared on the contender's host, so writers on other hosts or in
  * other PID namespaces sharing the file are unsupported and could both hold
  * the lock. The parent directory must exist.
@@ -261,20 +390,37 @@ export async function withFileLock<T>(
           || (error as NodeJS.ErrnoException | null)?.code !== 'EPERM'
           || retriedUnconfirmedPermissionError) throw error
         retriedUnconfirmedPermissionError = true
-      } else if (await takeOverExitedLock(lockPath)) continue
+      } else if (await takeOverAbandonedLock(lockPath)) continue
     }
     if (Date.now() >= deadline) {
-      throw new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`)
+      throw new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}; ${await holderReport(lockPath)}`)
     }
     await wait(delay, undefined, { signal: options?.signal })
     delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS)
   }
+  const lease = startLease(lockPath)
   try {
     options?.signal?.throwIfAborted()
     return await operation()
   } finally {
+    await lease.release()
     await rm(lockPath, { force: true })
   }
+}
+
+/**
+ * What was known about the holder when a contender gave up. A live process that is still renewing is named
+ * as the writer; any other record may have been left behind by a process that already exited, so the report
+ * never sends the reader to stop a process that is not there.
+ * @param lockPath Writer lock path the contender could not acquire.
+ */
+async function holderReport(lockPath: string): Promise<string> {
+  const record = await readLockRecord(lockPath) ?? ''
+  const pid = recordPid(record)
+  if (pid === undefined) return 'its record names no process, so a writer is still completing it'
+  return await lockAbandonment(lockPath, record) === undefined
+    ? `process ${pid} holds it`
+    : `process ${pid} left it behind; it is not holding the lock any longer`
 }
 
 /**
