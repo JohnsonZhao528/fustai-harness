@@ -267,6 +267,24 @@ it.each(['missing files', 'missing declaration'])('keeps a running management bu
   })
 })
 
+it('protects the product mobile bundle from removal while keeping it switchable', async () => {
+  const { manager, dir, bundle } = await fixture()
+  bundle('ds-harness-remote', [{ id: 'remote-row', name: './plugin.mjs', config: { service: 'remoteProbe' } }])
+  const manifest = readProfileManifest('test', dir)
+  manifest.dependencies = { ...manifest.dependencies, 'ds-harness-remote': '1.0.0' }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+  expect((await manager.listBundles()).find(row => row.name === 'ds-harness-remote'))
+    .toMatchObject({ installed: true, removable: false })
+  expect(await manager.removeBundle('ds-harness-remote')).toMatchObject({
+    changed: false, application: 'failed', error: { code: 'not-removable' },
+  })
+  expect(await manager.setBundleEnabled('ds-harness-remote', true)).toMatchObject({ application: 'applied' })
+  const enabled = (await manager.listBundles()).find(row => row.name === 'ds-harness-remote')
+  expect(enabled).toMatchObject({ enabled: true, removable: false })
+  expect(enabled?.readOnlyReason).toBeUndefined()
+  expect(await manager.setBundleEnabled('ds-harness-remote', false)).toMatchObject({ changed: true, application: 'applied' })
+})
+
 it.each(['live', 'startup'] as const)('removes a bundle skipped at startup in a %s profile', async (mode) => {
   const { manager, dir } = await fixture(mode, false, undefined, {}, undefined, (dir) => {
     rmSync(join(dir, 'node_modules', 'extra'), { recursive: true })
@@ -1180,17 +1198,119 @@ it('omits installation-owned plain packages from the bundle inventory', async ()
   expect((await manager.listBundles()).some(row => row.name === 'installation-plain')).toBe(false)
 })
 
-it('does not delete a bundle retained by a higher-priority overlay', async () => {
+it('does not delete a bundle retained by a higher-priority overlay, and leaves the profile as it was', async () => {
   const { ctx, manager, overlays, dir } = await fixture()
   const entry = [...ctx.loader.entries()].find(row => row.id === 'include:managed')!
   overlays.push({ insert: [{ ...entry.options }] })
+  const before = readFileSync(join(dir, 'package.json'), 'utf8')
   const remove = vi.spyOn(operations, 'runProfilePnpm')
   onTestFinished(() => { remove.mockRestore() })
-  expect(await manager.removeBundle('extra')).toMatchObject({ changed: true, application: 'failed', error: { code: 'bundle-in-use' } })
+  expect(await manager.removeBundle('extra')).toMatchObject({ changed: false, application: 'failed', error: { code: 'bundle-in-use' } })
   expect(await manager.removeBundle('extra')).toMatchObject({ changed: false, application: 'failed', error: { code: 'bundle-in-use' } })
   expect(remove).not.toHaveBeenCalled()
+  // A refused removal puts the deselection back, so the row stays owned by its bundle instead of the overlay.
+  expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
   expect(readProfileManifest('test', dir).dependencies).toEqual({ extra: '1.0.0' })
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra'])
   expect(ctx.get('managedProbe')).toBe(true)
+})
+
+it('refuses to remove a bundle whose row another selected bundle still inserts', async () => {
+  const { ctx, manager, dir } = await fixture('live', false, undefined, {}, undefined, (target) => {
+    const path = join(target, 'node_modules', 'dupe')
+    mkdirSync(path, { recursive: true })
+    writeFileSync(join(path, 'package.json'), JSON.stringify({ name: 'dupe', version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    // The module `extra` already inserts, under the row id `extra` already uses, as a copied preset declares a built-in row.
+    writeFileSync(join(path, 'cordis.patch.yml'), JSON.stringify([{ insert: [{ id: 'managed', name: '../extra/plugin.mjs' }] }]))
+    const manifest = readProfileManifest('test', target)
+    manifest.dependencies = { ...manifest.dependencies, dupe: '1.0.0' }
+    manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: [...(manifest.dsh?.profile?.bundles ?? []), 'dupe'] } }
+    writeFileSync(join(target, 'package.json'), JSON.stringify(manifest))
+  })
+  const before = readFileSync(join(dir, 'package.json'), 'utf8')
+  const remove = vi.spyOn(operations, 'runProfilePnpm')
+  onTestFinished(() => { remove.mockRestore() })
+  expect(await manager.removeBundle('dupe')).toMatchObject({ changed: false, application: 'failed', error: { code: 'bundle-in-use' } })
+  expect(remove).not.toHaveBeenCalled()
+  expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra', 'dupe'])
+  expect(ctx.get('managedProbe')).toBe(true)
+})
+
+it('refuses to enable a bundle that inserts a row another selected bundle already inserts', async () => {
+  const { ctx, manager, dir, bundle } = await fixture()
+  bundle('dupe', [{ id: 'managed', name: '../extra/plugin.mjs' }])
+  const manifest = readProfileManifest('test', dir)
+  manifest.dependencies = { ...manifest.dependencies, dupe: '1.0.0' }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+  const before = readFileSync(join(dir, 'package.json'), 'utf8')
+  expect(await manager.setBundleEnabled('dupe', true)).toMatchObject({
+    changed: false, application: 'failed', stage: 'enable', target: 'dupe',
+    error: { code: 'row-conflict', diagnostic: "bundle 'extra' already inserts row 'managed'" },
+  })
+  expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
+  expect([...ctx.loader.entries()].filter(entry => entry.id === 'include:managed')).toHaveLength(1)
+})
+
+it('refuses to install a bundle that inserts a row another selected bundle already inserts', async () => {
+  const { manager, dir, bundle } = await fixture()
+  const install = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async () => {
+    bundle('dupe', [{ id: 'managed', name: '../extra/plugin.mjs' }])
+    const manifest = readProfileManifest('test', dir)
+    manifest.dependencies = { ...manifest.dependencies, dupe: '1.0.0' }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+    return { exitCode: 0, output: 'installed', truncated: false, logPath: join(dir, 'pnpm.log') }
+  })
+  onTestFinished(() => { install.mockRestore() })
+  const before = readFileSync(join(dir, 'package.json'), 'utf8')
+  expect(await manager.installBundle('dupe')).toMatchObject({
+    changed: false, application: 'failed', stage: 'install', packageResult: { exitCode: 0 },
+    error: { code: 'row-conflict', diagnostic: "bundle 'extra' already inserts row 'managed'" },
+  })
+  expect(readFileSync(join(dir, 'package.json'), 'utf8')).toBe(before)
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra'])
+})
+
+it('names no row conflict for a selected bundle whose patch cannot be read', async () => {
+  const { manager, dir, bundle } = await fixture()
+  writeFileSync(join(dir, 'node_modules', 'extra', 'cordis.patch.yml'), '[invalid')
+  bundle('dupe', [{ id: 'managed', name: '../extra/plugin.mjs' }])
+  const manifest = readProfileManifest('test', dir)
+  manifest.dependencies = { ...manifest.dependencies, dupe: '1.0.0' }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+  // The broken bundle declares no row the manager can name; its listing carries the read failure instead.
+  expect(await manager.setBundleEnabled('dupe', true)).toMatchObject({ application: 'applied' })
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra', 'dupe'])
+  expect((await manager.listBundles()).find(row => row.name === 'extra')?.error).toMatchObject({ code: 'operation-error' })
+})
+
+it('switches a bundle that inserts no row of its own and removes it again', async () => {
+  const { manager, dir, bundle } = await fixture()
+  bundle('no-rows', [])
+  const manifest = readProfileManifest('test', dir)
+  manifest.dependencies = { ...manifest.dependencies, 'no-rows': '1.0.0' }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+  expect(await manager.setBundleEnabled('no-rows', true)).toMatchObject({ changed: true, application: 'applied' })
+  const remove = vi.spyOn(operations, 'runProfilePnpm').mockImplementation(async () => {
+    const next = readProfileManifest('test', dir)
+    delete next.dependencies?.['no-rows']
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(next))
+    return { exitCode: 0, output: 'removed', truncated: false, logPath: join(dir, 'pnpm.log') }
+  })
+  onTestFinished(() => { remove.mockRestore() })
+  expect(await manager.removeBundle('no-rows')).toMatchObject({ changed: true, application: 'applied' })
+  expect((await manager.listBundles()).some(row => row.name === 'no-rows')).toBe(false)
+})
+
+it('lets the profile patch override a bundle row and the bundle keep switching', async () => {
+  const { ctx, manager, dir, profile } = await fixture()
+  const entry = [...ctx.loader.entries()].find(row => row.id === 'include:managed')!
+  writeFileSync(profile.patchPath, JSON.stringify([{ insert: [{ ...entry.options }] }]))
+  expect(await manager.setBundleEnabled('extra', false)).toMatchObject({ changed: true, application: 'applied' })
+  expect(ctx.get('managedProbe')).toBe(true)
+  // A profile-declared row is an override, not another bundle's claim on it.
+  expect(await manager.setBundleEnabled('extra', true)).toMatchObject({ application: 'applied' })
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['core', 'extra'])
 })
 
 it('applies watched configuration while pnpm installation is still running', async () => {

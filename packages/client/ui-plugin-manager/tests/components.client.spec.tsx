@@ -694,6 +694,22 @@ describe('PluginManagerPage', () => {
     expect(actions.uninstall).toHaveBeenCalledExactlyOnceWith('dsh-retired')
   })
 
+  it('lists the product mobile bundle in the built-in group with a beta tag and a disabled uninstall', () => {
+    const { actions } = renderTab({
+      packages: [pkg({ name: 'ds-harness-remote', meta: { title: 'Mobile Bridge' }, removable: false })],
+    })
+    expect(document.querySelector('[data-plugin-group="basic"] [data-plugin-package="ds-harness-remote"]')).toBeTruthy()
+    expect(document.querySelector('[data-plugin-group="extensions"] [data-plugin-package="ds-harness-remote"]')).toBeNull()
+    expect(document.querySelector('[data-plugin-group="bundles"] [data-plugin-package="ds-harness-remote"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en.openDetail.replace('{name}', 'Mobile Bridge') }))
+    const detail = document.querySelector('[data-plugin-detail]') as HTMLElement
+    expect(within(detail).getByText(en.statusBeta)).toBeTruthy()
+    const uninstall = within(detail).getByRole('button', { name: en.uninstallLabel.replace('{name}', 'Mobile Bridge') })
+    expect(uninstall.getAttribute('disabled')).not.toBeNull()
+    fireEvent.click(within(detail).getByRole('switch', { name: en.enableToggle.replace('{name}', 'Mobile Bridge') }))
+    expect(actions.setEnabled).toHaveBeenCalledExactlyOnceWith('ds-harness-remote', false)
+  })
+
   it('opens an official bundle\'s page with its beta tag and no uninstall, and switches it on', () => {
     const title = 'Agent Teams'
     const { actions } = renderTab({

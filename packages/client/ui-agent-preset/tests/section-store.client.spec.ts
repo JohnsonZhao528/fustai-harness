@@ -10,7 +10,7 @@ interface TestBundleRow { rowId: string; moduleName: string }
 /** One installed bundle as the plugin manager reports it. */
 interface TestBundle { name: string; removable: boolean; rows: TestBundleRow[] }
 type BundleList = { ok: true; value: TestBundle[] } | { ok: false; error: { message: string } }
-type BundleRemoval = { ok: true; value: { application: 'applied' | 'restart-required' | 'overridden' | 'cancelled' | 'failed'; error?: { diagnostic: string } } }
+type BundleRemoval = { ok: true; value: { application: 'applied' | 'restart-required' | 'overridden' | 'cancelled' | 'failed'; error?: { code?: string; diagnostic?: string } } }
   | { ok: false; error: { message: string } }
 
 function fixture() {
@@ -226,16 +226,26 @@ describe('deleting a custom preset', () => {
 
   it('offers deletion only for presets a removable bundle declares', async () => {
     const { controller, remote, state } = fixture()
+    remote.agentPresets.list.mockResolvedValueOnce({ ok: true, value: { presets: [
+      { id: 'standard', isDefault: true }, { id: 'mine', isDefault: false }, { id: 'wrapped', isDefault: false },
+      { id: 'coding', isDefault: false }, { id: 'cordis', isDefault: false },
+    ] } })
     remote.pluginManager.listBundles.mockResolvedValueOnce({ ok: true, value: [
       presetBundle('my-mode', 'mine'),
       presetBundle('locked-mode', 'locked', false),
+      // A bundle may declare its preset through a wrapper module of its own.
+      { name: 'video-tools', removable: true, rows: [{ rowId: 'preset-wrapped', moduleName: 'video-tools/presets/wrapped' }] },
       { name: 'other', removable: true, rows: [
-        { rowId: 'preset-elsewhere', moduleName: '@deepseek-ai/dsh-something-else' },
+        { rowId: 'preset-elsewhere', moduleName: '@deepseek-ai/dsh-agent-preset' },
         { rowId: 'not-a-preset', moduleName: '@deepseek-ai/dsh-agent-preset' },
       ] },
+      // An installed bundle can reuse a shipped preset's row id; the shipped row is
+      // then the user's declaration, so it stays deletable.
+      presetBundle('my-coding', 'coding'),
+      presetBundle('shipped-cordis', 'cordis', false),
     ] })
     await controller.load()
-    expect(state()).toMatchObject({ status: 'ready', removable: ['mine'] })
+    expect(state()).toMatchObject({ status: 'ready', removable: ['mine', 'wrapped', 'coding'] })
   })
 
   it('keeps the roster readable when the plugin manager refuses to list bundles', async () => {
@@ -294,9 +304,22 @@ describe('deleting a custom preset', () => {
     await controller.remove('mine')
     expect(state().error).toBe('restart blocked')
 
+    remote.pluginManager.removeBundle.mockResolvedValueOnce({ ok: true, value: { application: 'failed' } })
+    await controller.remove('mine')
+    expect(state().error).toBe(en.removeFailed)
+
     remote.pluginManager.removeBundle.mockResolvedValueOnce({ ok: false, error: { message: 'locked' } })
     await controller.remove('mine')
     expect(state().error).toBe('locked')
+  })
+
+  it('reports a removal another configuration blocks as still provided', async () => {
+    const { controller, remote, state } = fixture()
+    await controller.load()
+    remote.pluginManager.listBundles.mockResolvedValue({ ok: true, value: [presetBundle('my-mode', 'mine')] })
+    remote.pluginManager.removeBundle.mockResolvedValueOnce({ ok: true, value: { application: 'failed', error: { code: 'bundle-in-use' } } })
+    await controller.remove('mine')
+    expect(state().error).toBe(en.removeOverridden)
   })
 
   it('keeps the restart notice and a preset another configuration still provides', async () => {

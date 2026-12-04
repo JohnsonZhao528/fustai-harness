@@ -29,7 +29,7 @@ import {
   type InstallInputError, type InstallState, type InstallSubject, type PackageRow, type PackageView,
   type PluginManagerFace, type RegistryChoice,
 } from './manager-store.ts'
-import { managementText, noticeText, packageText, registryText, restartText, rowText, type Translate } from './presentation.ts'
+import { managementText, noticeText, packageText, productBuiltinBundles, registryText, restartText, rowText, type Translate } from './presentation.ts'
 import type { PluginPackageRef, PluginRowRef, PluginsSubject } from './slot-contract.ts'
 import type { ConfigPageForm } from './slot-contract.ts'
 import css from './PluginManagerPage.module.css'
@@ -1537,13 +1537,17 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
   // Plugins section's Plugin list tab.
   const listed = state.packages.filter(pkg => !BUILTIN_PROFILE_BUNDLES.has(pkg.name)
     && (pkg.installed || pkg.official || pkg.error !== undefined))
-  const mine = listed.filter(pkg => !pkg.official)
-  const official = listed.filter(pkg => pkg.official)
-  // Both lists read one order over every offered bundle: the main list holds the always-held ones plus the held-back
-  // ones the profile enabled, and the More list holds all of them, so enabling a bundle from the More list pins it
-  // to the main list without moving it among its neighbours there.
-  const ordered = orderOptionalBundles(official)
-  const pinned = new Set(official.filter(pinnedToMainList).map(pkg => pkg.name))
+  const mine = listed.filter(pkg => !pkg.official && !productBuiltinBundles.has(pkg.name))
+  const official = listed.filter(pkg => pkg.official || productBuiltinBundles.has(pkg.name))
+  // Product bundles are managed like the official ones but listed with the built-in plugin settings, so the
+  // experimental section and its More list hold only the remaining offered bundles.
+  const offered = orderOptionalBundles(official)
+  const builtin = offered.filter(pkg => productBuiltinBundles.has(pkg.name))
+  // Both experimental lists read one order over every offered bundle: the main list holds the always-held ones plus
+  // the held-back ones the profile enabled, and the More list holds all of them, so enabling a bundle from the More
+  // list pins it to the main list without moving it among its neighbours there.
+  const ordered = offered.filter(pkg => !productBuiltinBundles.has(pkg.name))
+  const pinned = new Set(ordered.filter(pinnedToMainList).map(pkg => pkg.name))
   const extensions = ordered.filter(pkg => pinned.has(pkg.name))
   const more = ordered
   const loaded = state.status === 'ready' || state.status === 'error'
@@ -1752,7 +1756,7 @@ export function PluginManagerPage(props: PluginManagerPageProps): ReactNode {
                 </section>
               ) : (
                 <>
-                  {renderGroup('basic', t('basicTitle'), basicCards)}
+                  {renderGroup('basic', t('basicTitle'), [...basicCards, ...builtin.map(packageCard)])}
                   {renderGroup('extensions', t('extensionsTitle'), extensions.map(packageCard))}
                   {renderGroup('bundles', t('bundlesTitle'), mine.map(packageCard))}
                 </>

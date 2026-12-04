@@ -159,13 +159,20 @@ function heldPipeChild(output: string) {
   return Object.assign(exit.promise, { stdout, stderr, nodeChildProcess: raw })
 }
 
-function install(dir: string, name: string) {
+function install(dir: string, name: string, rows?: { id: string; name: string }[]) {
   const path = join(dir, 'node_modules', name)
   mkdirSync(path, { recursive: true })
   writeFileSync(join(path, 'package.json'), JSON.stringify({ name, version: '1', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
-  writeFileSync(join(path, 'cordis.patch.yml'), '[]\n')
+  writeFileSync(join(path, 'cordis.patch.yml'), rows === undefined ? '[]\n' : JSON.stringify([{ insert: rows }]))
   const manifest = readProfileManifest('test', dir)
   manifest.dependencies = { ...manifest.dependencies, [name]: '1' }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
+}
+
+/** Select bundles in the profile without installing them, as a prior activation leaves them. */
+function select(dir: string, ...names: string[]) {
+  const manifest = readProfileManifest('test', dir)
+  manifest.dsh = { ...manifest.dsh, profile: { ...manifest.dsh?.profile, bundles: names } }
   writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest))
 }
 
@@ -558,6 +565,52 @@ it('activates newly installed bundles and leaves retained disabled dependencies 
   pnpm.mutate = () => {}
   await runPluginCommand(context, ['update'], { execution: 'service', outputBytes: 100 })
   expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['new-bundle'])
+})
+
+it.each([runPluginCommand, runProfilePnpm])('installs but does not enable a bundle that reuses a selected row through %s', async (run) => {
+  const { dir, context, pnpm } = fixture()
+  install(dir, 'holder', [{ id: 'managed', name: './plugin.mjs' }])
+  select(dir, 'holder')
+  // Both patch files anchor this row to `node_modules/holder/plugin.mjs`, which is the row the Loader can own once.
+  pnpm.mutate = (target) => { install(target, 'squatter', [{ id: 'managed', name: '../holder/plugin.mjs' }]) }
+  const messages: string[] = []
+  expect(await run(context, ['add', 'squatter'], { execution: 'service', outputBytes: 4096, onOutput: (text) => { messages.push(text) } }))
+    .toMatchObject({ exitCode: 0 })
+  const printed = messages.join('')
+  expect(printed).toContain("bundle 'holder' already inserts row 'managed'")
+  expect(printed).toContain('squatter stays installed but is not enabled')
+  const manifest = readProfileManifest('test', dir)
+  expect(manifest.dependencies).toHaveProperty('squatter')
+  expect(manifest.dsh?.profile?.bundles).toEqual(['holder'])
+})
+
+it('activates the first of two newly installed bundles that reuse one row', async () => {
+  const { dir, context, pnpm } = fixture()
+  pnpm.mutate = (target) => {
+    install(target, 'first', [{ id: 'shared', name: './plugin.mjs' }])
+    install(target, 'second', [{ id: 'shared', name: '../first/plugin.mjs' }])
+  }
+  const messages: string[] = []
+  expect(await runPluginCommand(context, ['add', 'first'], { execution: 'service', outputBytes: 4096, onOutput: (text) => { messages.push(text) } }))
+    .toMatchObject({ exitCode: 0 })
+  expect(messages.join('')).toContain("bundle 'first' already inserts row 'shared'")
+  const manifest = readProfileManifest('test', dir)
+  expect(manifest.dependencies).toEqual({ first: '1', second: '1' })
+  expect(manifest.dsh?.profile?.bundles).toEqual(['first'])
+})
+
+it('activates a reused row against a selected bundle whose patch cannot be read', async () => {
+  const { dir, context, pnpm } = fixture()
+  install(dir, 'broken', [{ id: 'managed', name: './plugin.mjs' }])
+  writeFileSync(join(dir, 'node_modules', 'broken', 'cordis.patch.yml'), '[invalid')
+  select(dir, 'broken')
+  pnpm.mutate = (target) => { install(target, 'squatter', [{ id: 'managed', name: '../broken/plugin.mjs' }]) }
+  const messages: string[] = []
+  expect(await runPluginCommand(context, ['add', 'squatter'], { execution: 'service', outputBytes: 4096, onOutput: (text) => { messages.push(text) } }))
+    .toMatchObject({ exitCode: 0 })
+  // A broken bundle declares no row that can be named, so nothing refuses the new activation.
+  expect(messages.join('')).not.toContain('already inserts row')
+  expect(readProfileManifest('test', dir).dsh?.profile?.bundles).toEqual(['broken', 'squatter'])
 })
 
 it('can install without activation and bounds output while retaining the complete log', async () => {

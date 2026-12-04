@@ -56,6 +56,7 @@ const CODE_KEYS = {
   'not-removable': 'reasonNotRemovable',
   'stop-profile': 'reasonStopProfile',
   'bundle-in-use': 'reasonBundleInUse',
+  'row-conflict': 'reasonRowConflict',
   'stale-approval': 'reasonStaleApproval',
   'incompatible-version': 'reasonIncompatibleVersionUnnamed',
   'operation-error': 'reasonOperationError',
@@ -99,6 +100,12 @@ export function managementText(error: {
 }
 
 /**
+ * Product bundles shown in the built-in section without the dsh-experimental scope; they carry the Beta tag.
+ * Keep in sync with `productBundles` in `@deepseek-ai/dsh-plugin-manager`.
+ */
+export const productBuiltinBundles = new Set(['ds-harness-remote'])
+
+/**
  * Compact a package name to what a person calls it.
  * @param name - the package name.
  * @returns the unscoped name without the harness prefixes.
@@ -120,7 +127,7 @@ export function packageText(
   return {
     title: pkg.meta?.title === undefined ? pkg.name : resolveText(pkg.meta.title),
     description: pkg.meta?.description === undefined ? undefined : resolveText(pkg.meta.description) || undefined,
-    beta: pkg.name.startsWith('@deepseek-ai/dsh-experimental-'),
+    beta: pkg.name.startsWith('@deepseek-ai/dsh-experimental-') || productBuiltinBundles.has(pkg.name),
   }
 }
 

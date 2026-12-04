@@ -13,9 +13,10 @@ import {
 } from '@deepseek-ai/dsh-app-boot'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import { parseInstallSpec } from './install-spec.ts'
+import { flatten } from './patch.ts'
 import { awaitTreeGone, leadsOwnGroup, treeAlive, type RunTree } from './run-tree.ts'
 import { incompatiblePlugin } from './failure.ts'
-import type { IncompatiblePlugin, PackageResult, Registry } from './types.ts'
+import type { BundleRowConflict, IncompatiblePlugin, PackageResult, Registry } from './types.ts'
 export { setProfileVersionExemption, readProfileVersionExemptions } from '@deepseek-ai/dsh-app-boot'
 
 /** Profile and invocation locations supplied by the launcher. */
@@ -77,6 +78,58 @@ export function bundleManifest(name: string, dir: string, anchor: string): Profi
   return manifest.dsh?.bundle?.patch === undefined ? undefined : manifest
 }
 
+/** The rows a bundle's patch files declare, in patch order and flattened through groups.
+ * @param name Bundle package name.
+ * @param dir Profile directory.
+ * @param anchor Installation manifest.
+ * @returns Entry declarations the bundle contributes, or an empty list for packages without bundle metadata.
+ */
+export function bundleRows(name: string, dir: string, anchor: string): EntryOptions[] {
+  const info = bundleManifest(name, dir, anchor)
+  if (info?.dsh?.bundle === undefined) return []
+  const path = resolveBundleDir('dsh', name, anchor, dir)
+  return flatten(composeEntries([bundlePatchPaths(path, info.dsh.bundle).flatMap(file => loadOverlayPatches('dsh', file))]))
+}
+
+/**
+ * The rows `name` inserts that another selected bundle already inserts with the same module.
+ * The Loader keeps one entry per row id, so two selected bundles cannot both own a reused row; removing either one
+ * afterwards reports `bundle-in-use` and leaves the row with no owner the person can delete.
+ * @param name Bundle being installed or enabled.
+ * @param rows Rows `name` declares, from {@link bundleRows}.
+ * @param selected Bundles the profile selects, including `name` when it is already selected.
+ * @param dir Profile directory.
+ * @param anchor Installation manifest.
+ * @returns Each reused row paired with the bundle that already inserts it.
+ */
+export function bundleRowConflicts(
+  name: string, rows: readonly EntryOptions[], selected: readonly string[], dir: string, anchor: string,
+): BundleRowConflict[] {
+  const inserted = rows.filter(row => row.group !== true)
+  if (inserted.length === 0) return []
+  const conflicts: BundleRowConflict[] = []
+  for (const other of selected) {
+    if (other === name) continue
+    let provided: EntryOptions[]
+    try { provided = bundleRows(other, dir, anchor) } catch (_error) {
+      // A selected bundle whose patch cannot be read declares no row that can be named; its listing carries the reason.
+      continue
+    }
+    for (const row of inserted) {
+      if (provided.some(item => item.id === row.id && item.name === row.name)) conflicts.push({ row: row.id, bundle: other })
+    }
+  }
+  return conflicts
+}
+
+/** The detail a `row-conflict` refusal carries: each reused row and the selected bundle that already inserts it.
+ * @param conflicts Conflicts from {@link bundleRowConflicts}.
+ * @returns One clause per reused row.
+ */
+export function rowConflictDiagnostic(conflicts: readonly BundleRowConflict[]): string {
+  return conflicts.map(conflict => `bundle '${conflict.bundle}' already inserts row '${conflict.row}'`).join('; ')
+}
+
 /** Atomically save a profile manifest while retaining unrelated fields.
  * @param dir Profile directory.
  * @param manifest Updated document.
@@ -102,7 +155,13 @@ async function reconcile(before: ProfileManifest, dir: string, anchor: string, o
       options.onOutput?.(`dsh: warning: ${name} declares no dsh.bundle — installed as a plain dependency, not a profile layer\n`, 'stderr')
       continue
     }
-    for (const file of bundlePatchPaths(resolveBundleDir('dsh', name, anchor, dir), metadata.dsh.bundle)) loadOverlayPatches('dsh', file)
+    const conflicts = bundleRowConflicts(name, bundleRows(name, dir, anchor), bundles, dir, anchor)
+    // The Loader keeps one entry per row id; enabling a bundle that reuses an owned row would take it from the other
+    // bundle and leave neither removable, so the package stays installed and simply is not selected.
+    if (conflicts.length > 0) {
+      options.onOutput?.(`dsh: warning: ${rowConflictDiagnostic(conflicts)} — ${name} stays installed but is not enabled\n`, 'stderr')
+      continue
+    }
     if (!bundles.includes(name)) {
       bundles.push(name)
     }

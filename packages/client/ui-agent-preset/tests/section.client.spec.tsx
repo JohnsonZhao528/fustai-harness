@@ -300,13 +300,33 @@ it('renders descriptions and allows selection without resize observation', () =>
   fireEvent.click(screen.getByRole('button', { name: `${en.setDefault}: Mine` }))
   expect(actions.makeDefault).toHaveBeenCalledWith('mine')
 })
-it('offers deletion only on custom presets a removable bundle declares', () => {
-  view({ removable: ['standard', 'mine'], rows: [
-    { id: 'standard', isDefault: true }, { id: 'mine', name: 'Mine', isDefault: false },
+it('offers deletion only where a removable bundle declares the preset', () => {
+  view({ removable: ['mine'], rows: [
+    { id: 'standard', isDefault: true }, { id: 'coding', isDefault: false },
+    { id: 'mine', name: 'Mine', isDefault: false }, { id: 'locked', name: 'Locked', isDefault: false },
   ] })
   expect(within(rowFor('standard')).queryByRole('button', { name: `${en.remove}: ${en.presetStandardName}` })).toBeNull()
+  expect(within(rowFor('coding')).queryByRole('button', { name: `${en.remove}: ${en.presetCodingName}` })).toBeNull()
+  expect(within(rowFor('locked')).queryByRole('button', { name: `${en.remove}: Locked` })).toBeNull()
   const remove = within(rowFor('mine')).getByRole<HTMLButtonElement>('button', { name: `${en.remove}: Mine` })
   expect(remove.disabled).toBe(false)
+})
+it('groups a shipped id an installed bundle declares as custom and keeps its delete action', () => {
+  view({ removable: ['coding'], rows: [
+    { id: 'standard', isDefault: true }, { id: 'coding', isDefault: false }, { id: 'mine', name: 'Mine', isDefault: false },
+  ] })
+  const builtIn = screen.getByRole('heading', { name: en.builtInGroup }).closest('section')
+  const custom = screen.getByRole('heading', { name: en.customGroup }).closest('section')
+  expect(custom?.querySelector('[data-agent-preset-id="coding"]')).not.toBeNull()
+  expect(builtIn?.querySelector('[data-agent-preset-id="coding"]')).toBeNull()
+  expect(within(rowFor('coding')).getByRole('button', { name: `${en.remove}: ${en.presetCodingName}` })).toBeTruthy()
+})
+it('keeps a shipped preset no installed bundle declares in the built-in group', () => {
+  view({ rows: [{ id: 'standard', isDefault: true }, { id: 'coding', isDefault: false }, { id: 'mine', name: 'Mine', isDefault: false }] })
+  const builtIn = screen.getByRole('heading', { name: en.builtInGroup }).closest('section')
+  const custom = screen.getByRole('heading', { name: en.customGroup }).closest('section')
+  expect(builtIn?.querySelector('[data-agent-preset-id="coding"]')).not.toBeNull()
+  expect(custom?.querySelector('[data-agent-preset-id="coding"]')).toBeNull()
 })
 it('asks before deleting and returns focus to the card when cancelled', () => {
   const actions = view({ removable: ['mine'] })

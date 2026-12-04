@@ -20,7 +20,10 @@ import {
 } from '@deepseek-ai/dsh-app-boot'
 import type {} from '@deepseek-ai/dsh-hmr'
 import type { ProfileContext, ProfileManifest } from '@deepseek-ai/dsh-app-boot'
-import { bundleManifest, readProfileRegistry, registryArguments, runProfilePnpm, saveManifest, viewProfilePackage } from './operations.ts'
+import {
+  bundleManifest, bundleRowConflicts, bundleRows, readProfileRegistry, registryArguments, rowConflictDiagnostic,
+  runProfilePnpm, saveManifest, viewProfilePackage,
+} from './operations.ts'
 import { classifyInstallFailure } from './install-failure.ts'
 import { officialBundleInstallTarget } from './official-install-target.ts'
 import { dependencySpec, InvalidInstallSpecError, parseInstallSpec, type ParsedInstallSpec } from './install-spec.ts'
@@ -30,9 +33,9 @@ import { incompatiblePlugin, ManagementFailure } from './failure.ts'
 import { approveBuilds, recordPendingBuilds } from './build-approval.ts'
 import { checkGithubConnection } from './github-connection.ts'
 import type {
-  BundleInfo, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError, PackageResult, PluginChange,
-  PluginEntryId, PluginInfo, PluginInspectProblem, PluginInstallCancellation, PluginInstallProgress, PluginInstallRequestId,
-  PluginRegistries, PluginSpecInspection, Registry,
+  BundleInfo, BundleRowConflict, BundleRowInfo, ChangeResult, InspectOptions, InstallBundleOptions, ManagementError,
+  PackageResult, PluginChange, PluginEntryId, PluginInfo, PluginInspectProblem, PluginInstallCancellation,
+  PluginInstallProgress, PluginInstallRequestId, PluginRegistries, PluginSpecInspection, Registry,
 } from './types.ts'
 export type * from './types.ts'
 export { classifyInstallFailure, type InstallFailureFacts } from './install-failure.ts'
@@ -77,6 +80,12 @@ const protectedModules = new Set([
   '@deepseek-ai/dsh-hmr',
 ])
 
+/**
+ * Bundles that ship with the product: the person may disable them but not remove them.
+ * Keep in sync with `productBuiltinBundles` in `@deepseek-ai/dsh-ui-plugin-manager`.
+ */
+const productBundles = new Set(['ds-harness-remote'])
+
 /** The profile files an installation writes and a failed or cancelled one restores. */
 const RESTORED_FILES = ['package.json', 'pnpm-lock.yaml'] as const
 
@@ -89,7 +98,11 @@ function messageOf(error: unknown): string { return error instanceof Error ? err
 /** An expected refusal keeps its code; anything else becomes an operation error carrying its exact diagnostic. */
 function managementError(error: unknown): ManagementError {
   if (!(error instanceof ManagementFailure)) return { code: 'operation-error', diagnostic: messageOf(error) }
-  return { code: error.code, ...error.incompatible === undefined ? {} : { incompatible: error.incompatible } }
+  return {
+    code: error.code,
+    ...error.diagnostic === undefined ? {} : { diagnostic: error.diagnostic },
+    ...error.incompatible === undefined ? {} : { incompatible: error.incompatible },
+  }
 }
 
 /** The caller stopped an installation; its files are restored before this is thrown. */
@@ -346,7 +359,7 @@ export class PluginManager extends TypertRemoteService {
       }
       // Installation-owned copies remain protected even if a profile also declares their names.
       const owned = installed && !shipped
-      const removable = owned || (enabled && !installed && !shipped)
+      const removable = !productBundles.has(name) && (owned || (enabled && !installed && !shipped))
       const sourceOf = (packageName?: string): { source?: string } =>
         owned ? { source: dependencySpec(name, recorded[name] as string, this.profile.dir, packageName) } : {}
       const readOnlyReason = this.protectsManager(name) ? 'management-required' as const : undefined
@@ -624,6 +637,9 @@ export class PluginManager extends TypertRemoteService {
         const compatibility = evaluatePluginCompatibility(manifest, readProfileVersionExemptions(this.profile.dir))
         if (compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
         for (const file of bundlePatchPaths(dir, manifest.dsh.bundle)) loadOverlayPatches('dsh', file)
+        // Enabling a bundle that inserts another selected bundle's row would take that row, so the install goes back.
+        const conflicts = options?.enabled === false ? [] : this.rowConflicts(name, this.bundleRows(name))
+        if (conflicts.length > 0) throw new ManagementFailure('row-conflict', undefined, rowConflictDiagnostic(conflicts))
         version = manifest.version
         this.installedFrom.set(name, used)
       } catch (error) {
@@ -685,6 +701,8 @@ export class PluginManager extends TypertRemoteService {
   @Remote
   removeBundle(name: string): Promise<ChangeResult> {
     return this.change(async (result) => {
+      const files = await this.readRestoredFiles()
+      const before = this.diskState()
       const installed = await this.configure(async () => {
         const bundle = (await this.listBundles()).find(item => item.name === name)
         if (bundle === undefined || !bundle.removable) throw new ManagementFailure('not-removable')
@@ -703,6 +721,14 @@ export class PluginManager extends TypertRemoteService {
           throw new ManagementFailure('bundle-in-use')
         }
         return bundle.installed
+      }).catch(async (error: unknown) => {
+        // A rejected removal puts the selection back: leaving the bundle deselected hands its rows to the other
+        // declaration, so the failure would still have changed which mode the profile runs.
+        if (this.diskState() !== before) {
+          await this.restoreFiles(files)
+          Object.assign(result, await this.configure(() => this.reload()))
+        }
+        throw error
       })
       if (!installed) return
       // `pnpm remove` takes no `--registry` option; the generic configuration flag sets the same setting. A package
@@ -814,7 +840,8 @@ export class PluginManager extends TypertRemoteService {
       if (enabled) {
         const compatibility = evaluatePluginCompatibility(metadata, readProfileVersionExemptions(this.profile.dir))
         if (compatibility !== undefined && !compatibility.exempted) throw new ManagementFailure('incompatible-version', [incompatiblePlugin(compatibility)])
-        this.bundleRows(name)
+        const conflicts = this.rowConflicts(name, this.bundleRows(name))
+        if (conflicts.length > 0) throw new ManagementFailure('row-conflict', undefined, rowConflictDiagnostic(conflicts))
       }
     }
     if (!enabled && previous.includes(name)) {
@@ -828,10 +855,17 @@ export class PluginManager extends TypertRemoteService {
   }
 
   private bundleRows(name: string): EntryOptions[] {
-    const info = bundleManifest(name, this.profile.dir, this.profile.installAnchor)
-    if (info?.dsh?.bundle === undefined) return []
-    const dir = resolveBundleDir('dsh', name, this.profile.installAnchor, this.profile.dir)
-    return flatten(composeEntries([bundlePatchPaths(dir, info.dsh.bundle).flatMap(file => loadOverlayPatches('dsh', file))]))
+    return bundleRows(name, this.profile.dir, this.profile.installAnchor)
+  }
+
+  /**
+   * The rows `name` inserts that another selected bundle already inserts with the same module.
+   * The Loader keeps one entry per row id, so both bundles cannot own it and removing either one reports `bundle-in-use`.
+   * @param name Bundle being enabled.
+   * @param rows Rows `name` declares, from {@link bundleRows}.
+   */
+  private rowConflicts(name: string, rows: readonly EntryOptions[]): BundleRowConflict[] {
+    return bundleRowConflicts(name, rows, bundleSelection(readProfileManifest('dsh', this.profile.dir)), this.profile.dir, this.profile.installAnchor)
   }
 
   private protectsManager(name: string): boolean {

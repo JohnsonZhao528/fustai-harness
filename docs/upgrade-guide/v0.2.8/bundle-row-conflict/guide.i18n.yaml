@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.8/bundle-row-conflict/guide.md
+/:
+  en: 85f82ba5b83ce7cc
+  zh: 86584d85bb77c5d7
+/reused-preset-rows-are-refused-with-row-conflict:
+  en: bb856123099f9e74
+  zh: d5f828d5d1f5c132
+/reused-preset-rows-are-refused-with-row-conflict/change:
+  en: ae9f28d1c3076aef
+  zh: 00387dee2fbd1667
+/reused-preset-rows-are-refused-with-row-conflict/migration:
+  en: d00f168d4a7611e2
+  zh: 2bdcd1d86b22e873

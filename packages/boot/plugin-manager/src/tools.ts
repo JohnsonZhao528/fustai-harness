@@ -21,6 +21,7 @@ const ERROR_STEPS: Record<ManagementError['code'], string> = {
   'not-removable': 'Call list_bundles; only bundles marked removable can be removed.',
   'stop-profile': 'This profile runs without HMR; tell the user to stop DSH and run `dsh plugin --profile <profile> remove <bundle>`.',
   'bundle-in-use': 'Call list_plugins, disable the entries from other layers that still use this bundle, then retry.',
+  'row-conflict': 'The diagnostic names the bundle that already inserts each row; give this bundle\'s rows new ids, then retry.',
   'stale-approval': 'Call install_bundle again without approvedBuilds to read the current pendingBuilds.',
   'incompatible-version': 'Install a version compatible with the running DSH. A version exemption needs the user\'s explicit acceptance of crash and data-loss risk.',
   'operation-error': 'Report the diagnostic to the user; retry only after its cause is addressed.',

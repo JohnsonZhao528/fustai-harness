@@ -7,7 +7,8 @@ import {
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { AgentPresetSectionState } from './section-store.ts'
-import { isBuiltInPreset, presetDisplayText } from './locales.ts'
+import { presetDisplayText } from './locales.ts'
+import { isShippedPreset } from './preset-group.ts'
 import { requiresCodingTools } from './settings-store.ts'
 import { PresetGuideDialog, presetGuide, trapPresetReaderTab, type PresetGuidePage } from './PresetGuideDialog.tsx'
 import css from './AgentPresetSection.module.css'
@@ -109,7 +110,7 @@ export function AgentPresetSection({
     {state.error === null ? null : <p className={css.error} role="alert">{state.error}</p>}
     {state.notice === null ? null : <p className={css.notice} role="status">{state.notice}</p>}
     {([true, false] as const).map((builtIn) => {
-      const rows = state.rows.filter(row => isBuiltInPreset(row) === builtIn
+      const rows = state.rows.filter(row => isShippedPreset(row, state.removable) === builtIn
         && (developerTools || !requiresCodingTools(row)))
       const entry = builtIn ? null : creatorButton
       if (rows.length === 0 && entry === null) return null
@@ -160,8 +161,9 @@ export function AgentPresetSection({
                 </button>
                 {/* Deleting is offered only where the roster reports a removable
                   source bundle: a shipped preset has none, and neither does a
-                  declaration this profile's loader cannot unload. */}
-                {builtIn || !state.removable.includes(row.id) ? null : (
+                  declaration this profile's loader cannot unload. The same fact
+                  keeps that card out of the built-in group. */}
+                {!state.removable.includes(row.id) ? null : (
                   <button type="button" className={`${css.iconButton} ${css.removeButton}`} data-tip={t('remove')}
                     aria-label={`${t('remove')}: ${display.name}`} disabled={state.saving}
                     onClick={(event) => {
