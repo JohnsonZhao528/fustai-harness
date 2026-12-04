@@ -148,7 +148,7 @@ export type Config = PresetDefinition
 export interface Config {
   /** Deployment default when the caller omits a preset. */
   default: string
-  /** User-selected default; edited through Settings. */
+  /** User-selected default; edited through Settings. A value naming no declared preset falls back to {@link Config.default}. */
   selectedDefault: Volatile<string | undefined>
 }
 ```
@@ -1799,7 +1799,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-knowledge-base`
 
 - `inject`: `storageDomain` · `llm` · `workspaceRegistry`
-- `source`: [`packages/storage/knowledge-base/src/index.ts:169`](../packages/storage/knowledge-base/src/index.ts)
+- `source`: [`packages/storage/knowledge-base/src/index.ts:176`](../packages/storage/knowledge-base/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config for the knowledge base service; fields with schema defaults are optional. */
@@ -1810,12 +1810,22 @@ export interface Config {
   readonly model?: string
   /** Maximum UTF-8 bytes in one organize or capture model input. @default 24000 */
   readonly maxInputBytes?: number
-  /** Output-token cap for one organize or capture model call. @default 1024 */
+  /**
+   * Output-token cap for one organize or capture model call. A capture reply
+   * carries several items of up to 500 characters, so the cap must cover the
+   * whole JSON document; truncation is an unparseable reply. @default 4096
+   */
   readonly maxOutputTokens?: number
   /** End-to-end deadline in milliseconds for one organize or capture model call. @default 60000 */
   readonly timeoutMs?: number
   /** Most legacy entries one organize pass may reclassify. @default 50 */
   readonly maxReclassifyPerPass?: number
+  /**
+   * Most categories an organize pass may leave in use. A model may name a new
+   * category only while the set stays under this limit, and a set above it is
+   * folded down to it. @default 8
+   */
+  readonly maxCategories?: number
   /**
    * Inject the best knowledge base matches for the current input before a turn
    * begins. Off by default: the injection spends context on every turn, and a
@@ -1928,7 +1938,7 @@ export interface Config extends ProtocolConfig {
 
 - `inject`: `llm`
 - `refs`: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`) · `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/llm/llm-pi-ai/src/config.ts:222`](../packages/llm/llm-pi-ai/src/config.ts)
+- `source`: [`packages/llm/llm-pi-ai/src/config.ts:220`](../packages/llm/llm-pi-ai/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration: the provider routes this instance owns. */
@@ -1993,12 +2003,11 @@ export interface PiAiProviderProfile {
   /**
    * Request modalities for a model this route lists that neither its entry's
    * {@link PiAiModelProfile.input} nor the installed catalog declares (default
-   * `[text]`). A fallback like the capacities above, not an override: a
+   * `[text, image]`). A fallback like the capacities above, not an override: a
    * catalog model keeps the modalities the catalog records for it, and this
-   * value never narrows one. A gateway serving vision models the catalog does
-   * not describe declares `[text, image]` once here instead of on every entry.
-   * Unlike an entry's list, this one may not be empty — nothing sits below it
-   * to answer instead.
+   * value never narrows one. A model whose endpoint serves text only is narrowed
+   * by its own `input: [text]`, not by this route default. Unlike an entry's
+   * list, this one may not be empty — nothing sits below it to answer instead.
    */
   defaultInput?: PiAiModality[]
   /** Provider request headers, validated against Fetch when the profile resolves; Harness attribution wins reserved names. */
@@ -2597,7 +2606,7 @@ export interface PlanModeConfig {
 ## `@deepseek-ai/dsh-plugin-manager`
 
 - `inject`: `loader` · `profileContext`
-- `source`: [`packages/boot/plugin-manager/src/index.ts:42`](../packages/boot/plugin-manager/src/index.ts)
+- `source`: [`packages/boot/plugin-manager/src/index.ts:45`](../packages/boot/plugin-manager/src/index.ts)
 
 ```ts config-catalog
 /** The pnpm executable, registries, and limits for diagnostics, lookups and connection checks. */

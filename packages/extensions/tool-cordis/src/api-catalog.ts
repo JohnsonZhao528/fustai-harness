@@ -6157,7 +6157,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeBaseCaptureResult',
-    declaration: 'export interface KnowledgeBaseCaptureResult {\n    readonly captured: number;\n    readonly created: number;\n    readonly redacted: number;\n    readonly unchanged: number;\n    readonly skipped: readonly KnowledgeBaseCaptureSkip[];\n    readonly deferred: number;\n    readonly failed: number;\n    readonly capturedAt: number;\n}',
+    declaration: 'export interface KnowledgeBaseCaptureResult {\n    readonly captured: number;\n    readonly created: number;\n    readonly redacted: number;\n    readonly unchanged: number;\n    readonly conversationsChecked: number;\n    readonly conversationsHandled: number;\n    readonly skipped: readonly KnowledgeBaseCaptureSkip[];\n    readonly deferred: number;\n    readonly failed: number;\n    readonly capturedAt: number;\n}',
   },
   {
     name: 'KnowledgeBaseCaptureSkip',
@@ -6213,7 +6213,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KnowledgeBaseOrganizeResult',
-    declaration: 'export interface KnowledgeBaseOrganizeResult {\n    readonly scanned: number;\n    readonly imported: number;\n    readonly entriesCreated: number;\n    readonly skipped: readonly KnowledgeBaseCaptureSkip[];\n    readonly deferred: number;\n    readonly categorized: number;\n    readonly tagsNormalized: number;\n    readonly duplicatesRemoved: number;\n    readonly reclassified: number;\n    readonly consolidated: number;\n    readonly degraded: number;\n    readonly redacted: number;\n    readonly organizedAt: number;\n}',
+    declaration: 'export interface KnowledgeBaseOrganizeResult {\n    readonly scanned: number;\n    readonly conversationsChecked: number;\n    readonly conversationsHandled: number;\n    readonly imported: number;\n    readonly entriesCreated: number;\n    readonly skipped: readonly KnowledgeBaseCaptureSkip[];\n    readonly deferred: number;\n    readonly categorized: number;\n    readonly tagsNormalized: number;\n    readonly duplicatesRemoved: number;\n    readonly reclassified: number;\n    readonly consolidated: number;\n    readonly degraded: number;\n    readonly redacted: number;\n    readonly organizedAt: number;\n}',
   },
   {
     name: 'KnowledgeBaseRenameCategoryRequest',
@@ -6397,7 +6397,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ManagementError',
-    declaration: 'export interface ManagementError {\n    code: ReadOnlyReason | \'unknown-plugin\' | \'invalid-spec\' | \'already-installed\' | \'ambiguous-install\' | \'not-bundle\' | \'not-removable\' | \'stop-profile\' | \'bundle-in-use\' | \'stale-approval\' | \'incompatible-version\' | \'operation-error\';\n    diagnostic?: string;\n    incompatible?: IncompatiblePlugin[];\n}',
+    declaration: 'export interface ManagementError {\n    code: ReadOnlyReason | \'unknown-plugin\' | \'invalid-spec\' | \'already-installed\' | \'ambiguous-install\' | \'not-bundle\' | \'not-removable\' | \'stop-profile\' | \'bundle-in-use\' | \'row-conflict\' | \'stale-approval\' | \'incompatible-version\' | \'operation-error\';\n    diagnostic?: string;\n    incompatible?: IncompatiblePlugin[];\n}',
   },
   {
     name: 'ManualCompactAgentContext',
