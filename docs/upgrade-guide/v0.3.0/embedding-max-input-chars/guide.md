@@ -18,7 +18,11 @@ A provider that omits the member still type-checks against the previous interfac
 1. Add `readonly maxInputChars: number` to every class or object you supply as `ctx.embedding`, initialized from the same value that decides when `embed` rejects an over-long text:
 
    ```ts
-   readonly maxInputChars: number = config.maxInputChars
+   declare const config: { maxInputChars: number }
+
+   class Provider {
+     readonly maxInputChars: number = config.maxInputChars
+   }
    ```
 
 2. Keep that value at or below the limit `embed` enforces. A text longer than `maxInputChars` still throws, so reporting a larger value turns a trimmed call into a failed one.

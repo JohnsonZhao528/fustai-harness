@@ -18,7 +18,11 @@ description: "v0.3.0 要求 EmbeddingService 提供 maxInputChars；外部提供
 1. 为每个作为 `ctx.embedding` 提供的类或对象加上 `readonly maxInputChars: number`，取值与决定 `embed` 何时拒绝超长文本的配置一致：
 
    ```ts
-   readonly maxInputChars: number = config.maxInputChars
+   declare const config: { maxInputChars: number }
+
+   class Provider {
+     readonly maxInputChars: number = config.maxInputChars
+   }
    ```
 
 2. 该值不得高于 `embed` 实际执行的上限。超过 `maxInputChars` 的文本仍会抛错，上报值偏大只会把被裁剪的调用变成失败的调用。
