@@ -1,4 +1,4 @@
-- alert: This session is already in use, possibly by another running FustAI instance (such as fsh web or the desktop app). Quit other running FustAI instances and try again.
+- alert: Another process holds the write handle for this session, so this action did not run. The owning process cannot be identified; retry shortly if no FustAI on this machine is using this session.
 - textbox "Message or run a task, / commands, @ files or sessions":
   - paragraph: Queue submission to retry
 - button "Add files or run commands"
