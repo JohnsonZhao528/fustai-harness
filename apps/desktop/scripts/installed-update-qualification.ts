@@ -128,8 +128,13 @@ export interface InstalledUpdateEvidence {
 
 const FIELDS = new Set(['schemaVersion', 'sequence', 'time', 'pid', 'version', 'event', 'phase',
   'targetVersion', 'percent', 'failedOperation', 'errorCode'])
+// Quit paths each name themselves so a reader can tell which one ended the process; only update milestones are staged.
 const ACTIONS = new Set(['started', 'workspace-ready', 'workspace-failed', 'check-requested',
-  'download-requested', 'install-confirmed', 'quit-requested', 'state'])
+  'download-requested', 'install-confirmed', 'quit-requested', 'state',
+  'quit-source-welcome-closed', 'quit-source-window-all-closed', 'quit-source-single-instance-lost',
+  'quit-source-session-ending', 'quit-source-confirmation-skipped', 'quit-source-installer-handoff',
+  'quit-source-startup-failed', 'quit-source-recovery-failed',
+  'quit-confirmed', 'quit-declined', 'quit-confirmation-failed'])
 const PHASES = new Set(['idle', 'checking', 'available', 'downloading', 'verifying', 'installing', 'ready', 'error'])
 const OPERATIONS = new Set(['check', 'download', 'install'])
 const ERROR_CODES = new Set(['ETIMEDOUT', 'ENOSPC', 'ERR_INTERNET_DISCONNECTED', 'ERR_CONNECTION_RESET',

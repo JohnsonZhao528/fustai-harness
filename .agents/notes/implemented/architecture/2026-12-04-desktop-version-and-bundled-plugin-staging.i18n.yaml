@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-04-desktop-version-and-bundled-plugin-staging.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-04-desktop-version-and-bundled-plugin-staging.md
+/agent-note-separate-the-desktop-version-from-its-bundled-dsh-and-restage-plugins-by-content:
+  en: 9f056f12c03a8f98
+  zh: afc1aed1ba7ea027
+/agent-note-separate-the-desktop-version-from-its-bundled-dsh-and-restage-plugins-by-content/problem:
+  en: f8abe1207fe84861
+  zh: 8647d625250a0edb
+/agent-note-separate-the-desktop-version-from-its-bundled-dsh-and-restage-plugins-by-content/decision:
+  en: b8d6ba3e45229196
+  zh: 824183a2d3d5e37a
+/agent-note-separate-the-desktop-version-from-its-bundled-dsh-and-restage-plugins-by-content/alternatives-considered:
+  en: 26ae768f621ca395
+  zh: e8b503f9c5a790d3
+/agent-note-separate-the-desktop-version-from-its-bundled-dsh-and-restage-plugins-by-content/consequences:
+  en: 5f608360e14aeb86
+  zh: 0a598bb39c2ce7d1

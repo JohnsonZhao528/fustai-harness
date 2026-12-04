@@ -24,6 +24,8 @@ Electron owns the reserved profile at `.dsh/profiles/desktop`. The [bundled-runt
 
 One Desktop release number identifies the Electron artifact and its exact `@deepseek-ai/dsh` and `@deepseek-ai/dsh-desktop-host` dependencies. A release cannot select a different core version at build or runtime. Updating dsh therefore requires a new Electron release even when shell code is unchanged.
 
+Its single-number identity is superseded: [the version-decoupling decision](2026-12-04-desktop-version-and-bundled-plugin-staging.md) records the bundled core as `dshVersion` independently of the Desktop `version`, so an installer can be re-cut without moving the dsh base. One release still carries exactly one bundled core and selects no other at build or runtime, and this note continues to own signing, process ownership, the update flow, and publication.
+
 The Desktop Host exposes the shared Web plugin manager for its reserved profile and supplies bundled pnpm through launcher facts. The CLI reserves every case variant of the `desktop` name and rejects boot, config-dump, and plugin-management requests for it. Electron acquires its process-lifetime single-instance lock before profile recovery or Host startup; later launches focus or recreate the primary window without touching profile state.
 
 ## Ownership

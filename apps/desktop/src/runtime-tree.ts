@@ -114,9 +114,43 @@ async function inventoryRuntimeForVerification(root: string): Promise<DesktopRun
 }
 
 /**
+ * Reject unreadable bundle metadata before the runtime tree is sealed into a release.
+ * A UTF-8 BOM survives {@link readFileSync} as U+FEFF and makes `JSON.parse` throw, so a vendored manifest that
+ * carries one stops {@link stageBundledPlugins} from reading the bundle identity and every Desktop started from
+ * this release fails to launch. The two manifests also have to agree: the loader reads `dsh-plugin.json` while
+ * staging reads `package.json`.
+ * @param root - Runtime root holding the staged bundle.
+ * @param path - Slash-separated bundle directory relative to `root`.
+ */
+export function verifyVendoredBundle(root: string, path: string): void {
+  const directory = runtimePath(root, path)
+  const manifests = new Map<string, Record<string, unknown>>()
+  for (const file of runtimeFiles(directory)) {
+    if (!file.name.endsWith('.json')) continue
+    const body = readFileSync(file.path)
+    if (body.length >= 3 && body[0] === 0xef && body[1] === 0xbb && body[2] === 0xbf) {
+      throw new Error(`desktop runtime: ${path}/${file.name} starts with a UTF-8 BOM`)
+    }
+    const value: unknown = JSON.parse(body.toString('utf8'))
+    if (file.name === 'package.json' || file.name === 'dsh-plugin.json') {
+      if (!record(value)) throw new Error(`desktop runtime: ${path}/${file.name} is not a JSON object`)
+      manifests.set(file.name, value)
+    }
+  }
+  const versions = ['package.json', 'dsh-plugin.json'].map((name) => {
+    const manifest = manifests.get(name)
+    if (manifest === undefined) throw new Error(`desktop runtime: missing bundle metadata ${path}/${name}`)
+    const version = valid(typeof manifest.version === 'string' ? manifest.version : '')
+    if (version === null) throw new Error(`desktop runtime: bundle metadata ${path}/${name} has no valid version`)
+    return version
+  })
+  if (versions[0] !== versions[1]) throw new Error(`desktop runtime: bundle version mismatch ${versions.join(' != ')}`)
+}
+
+/**
  * Seal the final runtime tree after materialization and native signing.
  * @param root - Runtime output directory.
- * @param release - Matching shell, dsh, Host, and executable versions.
+ * @param release - Desktop application and dsh runtime versions carried by this tree.
  * @param sharedNames - Release-owned packages supplied to plugins.
  * @param target - Platform and architecture selected by runtime preparation.
  * @returns Descriptor written beside the production packages.
@@ -154,6 +188,7 @@ export function readDesktopRuntime(root: string): DesktopRuntimeDescriptor {
     throw new Error('desktop runtime: invalid descriptor')
   }
   if (!record(value.release) || typeof value.release.version !== 'string'
+    || typeof value.release.dshVersion !== 'string'
     || typeof value.release.nodeVersion !== 'string' || typeof value.release.pnpmVersion !== 'string') {
     throw new Error('desktop runtime: invalid release fields')
   }
@@ -170,7 +205,7 @@ export function readDesktopRuntime(root: string): DesktopRuntimeDescriptor {
   }
   const files = value.files as DesktopRuntimeFile[]
   for (const name of ['@deepseek-ai/dsh', DESKTOP_HOST_PACKAGE]) {
-    if (sharedPackages.find(entry => entry.name === name)?.version !== release.version) {
+    if (sharedPackages.find(entry => entry.name === name)?.version !== release.dshVersion) {
       throw new Error(`desktop runtime: missing or mismatched ${name}`)
     }
   }
@@ -181,8 +216,8 @@ export function readDesktopRuntime(root: string): DesktopRuntimeDescriptor {
 /**
  * Verify every packaged runtime file against its recorded bytes and permissions at build time.
  * @param root - Materialized runtime resources.
- * @param expectedVersion - Version the bundled runtime must declare: the product version ordinarily,
- * and a rewritten one for installed-update qualification.
+ * @param expectedVersion - Desktop version the bundled runtime must declare: the product version ordinarily,
+ * and a rewritten one for installed-update qualification; shared dsh packages are checked against `release.dshVersion`.
  * @param target - Required execution target; defaults to the current process.
  * @returns Validated runtime descriptor.
  */

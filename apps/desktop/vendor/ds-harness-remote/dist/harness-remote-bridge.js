@@ -779,11 +779,15 @@ export class HarnessRemoteBridge {
             const path = typeof args.path === 'string' ? args.path : '';
             const relative = path.replaceAll('\\', '/');
             if (relative.length === 0 || relative.startsWith('/') || /^[a-z][a-z\d+.-]*:/iu.test(relative) || relative.includes('\x00')) {
-                throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is outside the workspace.', 'outside-root');
+                throw this.denyWorkspacePath('base-file-absolute', 'outside-root', endpoint, {
+                    requested: path, root: sessionWorkspace.root, cwd: sessionWorkspace.cwd, baseFile: rawBaseFile,
+                });
             }
             const baseSegments = process.platform === 'win32' ? rawBaseFile.replaceAll('\\', '/').split('/') : rawBaseFile.split('/');
             if (baseSegments.some(segment => segment === '..')) {
-                throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is outside the workspace.', 'outside-root');
+                throw this.denyWorkspacePath('base-file-dot-dot', 'outside-root', endpoint, {
+                    requested: path, root: sessionWorkspace.root, cwd: sessionWorkspace.cwd, baseFile: rawBaseFile,
+                });
             }
             const safeBaseRel = await this.verifyWorkspacePathContainment(sessionWorkspace.root, rawBaseFile, endpoint, sessionWorkspace.cwd);
             const baseCandidate = resolve(sessionWorkspace.root, safeBaseRel);
@@ -795,7 +799,9 @@ export class HarnessRemoteBridge {
             const path = typeof args.path === 'string' ? args.path : '.';
             const pathSegments = process.platform === 'win32' ? path.replaceAll('\\', '/').split('/') : path.split('/');
             if (pathSegments.some(segment => segment === '..')) {
-                throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is outside the workspace.', 'outside-root');
+                throw this.denyWorkspacePath('path-dot-dot', 'outside-root', endpoint, {
+                    requested: path, root: sessionWorkspace.root, cwd: sessionWorkspace.cwd,
+                });
             }
             safeRel = await this.verifyWorkspacePathContainment(sessionWorkspace.root, path, endpoint, sessionWorkspace.cwd);
         }
@@ -837,12 +843,14 @@ export class HarnessRemoteBridge {
         }
         const cwd = await this.resolveWorkspaceRoot(sessionId, signal);
         if (!cwd) {
+            this.logger?.warn('workspace root unavailable', { sessionId, rule: 'resolver-empty' });
             throw workspaceFileFailure('WORKSPACE_UNAVAILABLE', 'The workspace is unavailable.', 'authority-unavailable');
         }
         try {
             const root = await realpath(cwd);
             const info = await stat(root);
             if (!info.isDirectory()) {
+                this.logger?.warn('workspace root is not a directory', { sessionId, cwdDir: cwd, rootDir: root, rule: 'root-not-directory' });
                 throw workspaceFileFailure('WORKSPACE_UNAVAILABLE', 'The workspace is unavailable.', 'root-invalid');
             }
             return { root, cwd };
@@ -850,6 +858,10 @@ export class HarnessRemoteBridge {
         catch (error) {
             if (error instanceof RpcError)
                 throw error;
+            this.logger?.warn('workspace root unavailable', {
+                sessionId, cwdDir: cwd, rule: 'root-stat-failed',
+                errno: error?.code ?? 'unknown',
+            });
             throw workspaceFileFailure('WORKSPACE_UNAVAILABLE', 'The workspace is unavailable.', 'authority-unavailable');
         }
     }
@@ -859,7 +871,15 @@ export class HarnessRemoteBridge {
      * must not turn an in-root file into a denial. The boundary itself is
      * unchanged: the canonical target must stay inside the canonical root.
      */
-    async verifyWorkspacePathContainment(root, path, endpoint, cwd = root) {
+    async verifyWorkspacePathContainment(rawRoot, rawPath, endpoint, rawCwd = rawRoot) {
+        // A Windows extended-length prefix (`\\?\D:\...`, `\\?\UNC\server\share`) names the
+        // same file as the plain form, but `parse().root` then reports a different volume
+        // and `relative()` refuses to cross it, so an in-root file is denied as an escape.
+        // Strip it before comparing; every containment check and the returned path are
+        // unchanged, because containment is always re-anchored on the canonical root.
+        const root = withoutExtendedLengthPrefix(rawRoot);
+        const cwd = withoutExtendedLengthPrefix(rawCwd);
+        const path = withoutExtendedLengthPrefix(rawPath);
         const supplied = isAbsolute(path) ? resolve(path) : resolve(root, path);
         const cwdRelative = relative(resolve(cwd), supplied);
         // Only the Host-authorized cwd is an accepted alias for the canonical root.
@@ -867,56 +887,59 @@ export class HarnessRemoteBridge {
         const candidate = isAbsolute(path) && !isPathOutside(cwdRelative)
             ? resolve(root, cwdRelative)
             : supplied;
+        const checked = { requested: rawPath, resolved: candidate, root, cwd };
+        const lexicalRel = relative(root, candidate);
         if (process.platform === 'win32') {
             const rootDrive = parse(root).root.toLowerCase();
             const candDrive = parse(candidate).root.toLowerCase();
             if (rootDrive !== candDrive) {
-                throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is outside the workspace.', 'outside-root');
+                throw this.denyWorkspacePath('volume-mismatch', 'outside-root', endpoint, { ...checked, relative: lexicalRel });
             }
         }
-        if (isPathOutside(relative(root, candidate))) {
-            throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is outside the workspace.', 'outside-root');
+        if (isPathOutside(lexicalRel)) {
+            throw this.denyWorkspacePath('lexical-escape', 'outside-root', endpoint, { ...checked, relative: lexicalRel });
         }
         try {
             const rootLstat = await lstat(root);
             if (rootLstat.isSymbolicLink() || !rootLstat.isDirectory()) {
-                throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The workspace root is invalid or a symlink.', 'root-invalid');
+                throw this.denyWorkspacePath('root-symlink-or-file', 'root-invalid', endpoint, checked, 'The workspace root is invalid or a symlink.');
             }
             const rel = relative(root, candidate);
             const parts = rel.split(sep).filter(p => p.length > 0 && p !== '.');
             let currentPath = root;
             for (let i = 0; i < parts.length - 1; i++) {
                 currentPath = join(currentPath, parts[i]);
-                if (isPathOutside(relative(root, currentPath))) {
-                    throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is outside the workspace.', 'outside-root');
+                const ancestorRel = relative(root, currentPath);
+                if (isPathOutside(ancestorRel)) {
+                    throw this.denyWorkspacePath('ancestor-escape', 'outside-root', endpoint, { ...checked, relative: ancestorRel });
                 }
                 const dirLstat = await lstat(currentPath);
                 if (dirLstat.isSymbolicLink()) {
-                    throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'An ancestor directory is invalid or a symlink.', 'symlink');
+                    throw this.denyWorkspacePath('ancestor-symlink', 'symlink', endpoint, { ...checked, relative: ancestorRel }, 'An ancestor directory is invalid or a symlink.');
                 }
                 if (!dirLstat.isDirectory()) {
-                    throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'An ancestor directory is invalid or a symlink.', 'not-regular-file');
+                    throw this.denyWorkspacePath('ancestor-not-directory', 'not-regular-file', endpoint, { ...checked, relative: ancestorRel }, 'An ancestor directory is invalid or a symlink.');
                 }
             }
             const targetLstat = await lstat(candidate);
             if (targetLstat.isSymbolicLink()) {
-                throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is not a regular file.', 'symlink');
+                throw this.denyWorkspacePath('target-symlink', 'symlink', endpoint, { ...checked, relative: rel }, 'The requested workspace path is not a regular file.');
             }
             const canonical = await realpath(candidate);
             if (process.platform === 'win32') {
                 const rootDrive = parse(root).root.toLowerCase();
                 const canonicalDrive = parse(canonical).root.toLowerCase();
                 if (rootDrive !== canonicalDrive) {
-                    throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is outside the workspace.', 'outside-root');
+                    throw this.denyWorkspacePath('volume-mismatch', 'outside-root', endpoint, { ...checked, resolved: canonical });
                 }
             }
             const canonicalRel = relative(root, canonical);
             if (isPathOutside(canonicalRel)) {
-                throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is outside the workspace.', 'outside-root');
+                throw this.denyWorkspacePath('canonical-escape', 'outside-root', endpoint, { ...checked, resolved: canonical, relative: canonicalRel });
             }
             const info = await stat(canonical);
             if (endpoint !== 'workspaceFiles/stat' && !info.isFile()) {
-                throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is not a regular file.', 'not-regular-file');
+                throw this.denyWorkspacePath('target-not-file', 'not-regular-file', endpoint, { ...checked, resolved: canonical, relative: canonicalRel }, 'The requested workspace path is not a regular file.');
             }
             if (endpoint === 'workspaceFiles/readAll' && Number(info.size) > MAX_READ_BYTES) {
                 throw workspaceFileFailure('WORKSPACE_TOO_LARGE', 'The requested workspace file is too large.', 'too-large');
@@ -928,17 +951,56 @@ export class HarnessRemoteBridge {
             const dispatchedCanonical = await realpath(dispatchedCandidate);
             const dispatchedRel = relative(root, dispatchedCanonical);
             if (isPathOutside(dispatchedRel)) {
-                throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is outside the workspace.', 'outside-root');
+                throw this.denyWorkspacePath('dispatch-escape', 'outside-root', endpoint, { ...checked, resolved: dispatchedCanonical, relative: dispatchedRel });
             }
             return safeRel;
         }
         catch (error) {
             if (error instanceof RpcError)
                 throw error;
-            const reason = error?.code === 'ENOENT' ? 'not-found' : 'io';
-            throw workspaceFileFailure('WORKSPACE_PATH_DENIED', 'The requested workspace path is unavailable.', reason);
+            const errno = error?.code;
+            const reason = errno === 'ENOENT' ? 'not-found' : 'io';
+            throw this.denyWorkspacePath(errno === 'ENOENT' ? 'not-found' : 'stat-failed', reason, endpoint, checked, 'The requested workspace path is unavailable.');
         }
     }
+    /**
+     * Builds a `WORKSPACE_PATH_DENIED` and writes the containment inputs behind it to
+     * the Host log, which is where a user can actually see them. Field names avoid the
+     * `SafeLogger` redaction keys, so `requested` and `rootDir` keep their path values;
+     * the wire payload carries only `reason` and `rule`, never a Host path.
+     */
+    denyWorkspacePath(rule, reason, endpoint, checked, message = 'The requested workspace path is outside the workspace.') {
+        this.logger?.warn('workspace path containment denied', {
+            endpoint,
+            rule,
+            reason,
+            requested: checked.requested,
+            ...(checked.resolved === undefined ? {} : { resolvedPath: checked.resolved }),
+            rootDir: checked.root,
+            ...(checked.cwd === undefined || checked.cwd === checked.root ? {} : { cwdDir: checked.cwd }),
+            ...(checked.relative === undefined ? {} : { relativeToRoot: checked.relative }),
+            ...(checked.baseFile === undefined ? {} : { baseFile: checked.baseFile }),
+            ...(process.platform === 'win32'
+                ? { requestedDrive: parse(checked.resolved ?? checked.requested).root, rootDrive: parse(checked.root).root }
+                : {}),
+        });
+        return workspaceFileFailure('WORKSPACE_PATH_DENIED', message, reason, rule);
+    }
+}
+/**
+ * Removes the Windows extended-length path prefix so containment compares the same
+ * volume as an ordinary path. `\\?\UNC\server\share` becomes `\\server\share`; a drive
+ * path keeps its drive letter. Returns the input unchanged on POSIX and for every path
+ * that carries no prefix.
+ */
+function withoutExtendedLengthPrefix(path) {
+    if (process.platform !== 'win32')
+        return path;
+    if (path.startsWith('\\\\?\\UNC\\'))
+        return '\\\\' + path.slice(8);
+    if (path.startsWith('\\\\?\\'))
+        return path.slice(4);
+    return path;
 }
 function isPathOutside(rel) {
     if (rel === '..' || isAbsolute(rel))

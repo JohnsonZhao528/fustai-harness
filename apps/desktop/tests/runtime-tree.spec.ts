@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { DESKTOP_HOST_PACKAGE, DESKTOP_HOST_RUNTIME_FILES } from '../src/core-package-set.ts'
-import { DESKTOP_RUNTIME_FILE, readDesktopRuntime, runtimePath, verifyDesktopRuntime } from '../src/runtime-tree.ts'
+import {
+  DESKTOP_RUNTIME_FILE, readDesktopRuntime, runtimePath, verifyDesktopRuntime, verifyVendoredBundle,
+} from '../src/runtime-tree.ts'
 import { runtimeFixture } from './runtime-fixture.ts'
 
 const roots: string[] = []
@@ -12,6 +14,15 @@ function fixture(): string {
   roots.push(root)
   runtimeFixture(join(root, 'dsh'))
   return root
+}
+/** Write a release-shaped mobile bundle under `root` and return its bundle-relative path. */
+function vendoredBundle(root: string): string {
+  const path = 'vendor/ds-harness-remote'
+  const directory = join(root, ...path.split('/'))
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: 'ds-harness-remote', version: '0.6.7' }))
+  writeFileSync(join(directory, 'dsh-plugin.json'), JSON.stringify({ id: 'ds-harness-remote', version: '0.6.7' }))
+  return path
 }
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
@@ -93,6 +104,14 @@ it('rejects a descriptor that maps a shared package outside node_modules', async
   writeFileSync(path, JSON.stringify(descriptor))
   await expect(verifyDesktopRuntime(dsh, '1.0.0')).rejects.toThrow(/shared package record/u)
 })
+it('keeps the desktop version independent from the bundled dsh version', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'desktop-runtime-'))
+  roots.push(root)
+  runtimeFixture(join(root, 'dsh'), '3.0.0', '24.17.0', '0.2.8')
+  expect(readDesktopRuntime(join(root, 'dsh')).release).toMatchObject({ version: '3.0.0', dshVersion: '0.2.8' })
+  await expect(verifyDesktopRuntime(join(root, 'dsh'), '3.0.0')).resolves
+    .toMatchObject({ release: { version: '3.0.0', dshVersion: '0.2.8' } })
+})
 it('verifies recorded executable permissions only on Unix', async () => {
   const dsh = join(fixture(), 'dsh')
   const path = join(dsh, DESKTOP_RUNTIME_FILE)
@@ -104,4 +123,20 @@ it('verifies recorded executable permissions only on Unix', async () => {
 })
 it.each(['../outside', '/absolute', 'C:/absolute', 'a\\b', 'a//b', './a'])('rejects nonportable path %s', (path) => {
   expect(() => runtimePath('/runtime', path)).toThrow(/invalid relative path/u)
+})
+it('accepts a vendored bundle that carries no UTF-8 BOM', () => {
+  const dsh = join(fixture(), 'dsh')
+  const path = vendoredBundle(dsh)
+  expect(() => {
+    verifyVendoredBundle(dsh, path)
+  }).not.toThrow()
+})
+it.each(['package.json', 'dsh-plugin.json'])('rejects a vendored bundle whose %s starts with a UTF-8 BOM', (name) => {
+  const dsh = join(fixture(), 'dsh')
+  const path = vendoredBundle(dsh)
+  const manifest = join(dsh, ...path.split('/'), name)
+  writeFileSync(manifest, `\uFEFF${readFileSync(manifest, 'utf8')}`, 'utf8')
+  expect(() => {
+    verifyVendoredBundle(dsh, path)
+  }).toThrow(/UTF-8 BOM/u)
 })

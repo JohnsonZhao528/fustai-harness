@@ -104,6 +104,7 @@ describe.skipIf(!existsSync(builtHost))('built Desktop welcome flow', () => {
         release: {
           schemaVersion: 1,
           version: version(join(repository, 'apps/desktop/package.json')),
+          dshVersion: version(join(repository, 'apps/cli/package.json')),
           pnpmVersion: version(join(repository, 'apps/desktop/node_modules/pnpm/package.json')),
           nodeVersion: process.versions.node,
           hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,

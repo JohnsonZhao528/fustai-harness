@@ -4,24 +4,24 @@
  * version discovery can be verified without depending on the host's npm setup.
  */
 export interface HarnessVersionLookupContext {
-  cwd?: string
-  execPath?: string
-  /** Extra directory roots that may hold `node_modules/@deepseek-ai/dsh`. */
-  globalRoots?: string[]
-  env?: NodeJS.ProcessEnv
-  /** Sibling module resolution scope. Pass null to disable. */
-  moduleScope?: string | null
+    cwd?: string;
+    execPath?: string;
+    /** Extra directory roots that may hold `node_modules/@deepseek-ai/dsh`. */
+    globalRoots?: string[];
+    env?: NodeJS.ProcessEnv;
+    /** Sibling module resolution scope. Pass null to disable. */
+    moduleScope?: string | null;
 }
-export type HarnessSessionGeneration = 'legacy' | 'v3'
-export declare function normalizeHarnessVersion(value: unknown): string | undefined
+export type HarnessSessionGeneration = 'legacy' | 'v3';
+export declare function normalizeHarnessVersion(value: unknown): string | undefined;
 /**
  * Select the Typert Session wire generation used by supported DSH builds.
  * Unknown builds stay on the established v0.1.2 profile; package peer ranges
  * prevent them from being presented as supported installations.
  */
-export declare function harnessSessionGeneration(version: string | undefined): HarnessSessionGeneration
+export declare function harnessSessionGeneration(version: string | undefined): HarnessSessionGeneration;
 /** True on DSH 0.2.x+ hosts whose Session Controller emits `api-session/*` events. */
-export declare function isLiveSessionEventsHarnessVersion(version: string | undefined): boolean
+export declare function isLiveSessionEventsHarnessVersion(version: string | undefined): boolean;
 /**
  * Read the installed Harness CLI version from its package manifest.
  *
@@ -41,5 +41,5 @@ export declare function isLiveSessionEventsHarnessVersion(version: string | unde
  * above belongs to the host. `DSHM_CORE_DIR` (exported by the launcher) and
  * this module's own resolution scope are consulted as additional candidates.
  */
-export declare function readHarnessDistributionVersion(entrypoint?: string | undefined, context?: HarnessVersionLookupContext): Promise<string | undefined>
+export declare function readHarnessDistributionVersion(entrypoint?: string | undefined, context?: HarnessVersionLookupContext): Promise<string | undefined>;
 //# sourceMappingURL=harness-version.d.ts.map

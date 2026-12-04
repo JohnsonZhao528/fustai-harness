@@ -79249,8 +79249,8 @@ function workspaceFileFailureReason(error62) {
   const reason = details2.reason;
   return typeof reason === "string" && workspaceFileFailureReasons.has(reason) ? reason : void 0;
 }
-function workspaceFileFailure(code, message, reason) {
-  return new RpcError(code, message, { reason });
+function workspaceFileFailure(code, message, reason, rule) {
+  return new RpcError(code, message, rule === void 0 ? { reason } : { reason, rule });
 }
 var SAFE_STARTUP_CODES = /* @__PURE__ */ new Set([
   "IDENTITY_INVALID",
@@ -84794,30 +84794,76 @@ async function assertRefreshQueueIdle(directory) {
   if (marker !== SERVER_CREDENTIALS_QUEUE_MARKER) throw new ServerCredentialsBusyError();
   if ((await participants(lock)).length > 0) throw new ServerCredentialsBusyError();
 }
+var QUEUE_RENEW_MS = 1e3;
+var QUEUE_STALE_MS = 1e4;
 async function withQueueLock(lock, operation) {
   await mkdir2(dirname2(lock), { recursive: true, mode: 448 });
   const deadline = Date.now() + 15e3;
   await ensureQueueMarker(lock, deadline);
   const id6 = `${process.pid}-${uuidV7()}`;
   const holder = `${lock}.holder-${id6}`;
-  await publishExclusive(holder, `${id6} choosing
-`);
+  await publishExclusive(holder, queueRecord(id6, "choosing", Date.now()));
+  const entry = startQueueRenewal(holder, id6);
   try {
-    const ticket = 1 + (await participants(lock)).reduce((max, entry) => Math.max(max, entry.ticket ?? 0), 0);
+    const ticket = 1 + (await participants(lock)).reduce((max, item) => Math.max(max, item.ticket ?? 0), 0);
     if (!Number.isSafeInteger(ticket)) throw new ServerCredentialsBusyError();
-    await atomicWritePrivate(holder, `${id6} ${ticket}
-`);
+    await entry.publish(ticket);
     for (; ; ) {
       const entries = await participants(lock);
-      const preceding = entries.some((entry) => entry.id !== id6 && (entry.ticket === void 0 || entry.ticket < ticket || entry.ticket === ticket && entry.id < id6));
+      const preceding = entries.some((item) => item.id !== id6 && (item.ticket === void 0 || item.ticket < ticket || item.ticket === ticket && item.id < id6));
       if (!preceding) break;
       if (Date.now() >= deadline) throw new ServerCredentialsBusyError();
       await new Promise((resolve10) => setTimeout(resolve10, 50));
     }
     return await operation();
   } finally {
+    await entry.stop();
     await rm2(holder, { force: true });
   }
+}
+function parseQueueEntry(record11, id6) {
+  const match = new RegExp(`^${id6} (choosing|[1-9]\\d*)(?: (\\d+))?\\n$`).exec(record11);
+  if (match === null) return void 0;
+  return {
+    state: match[1] === "choosing" ? "choosing" : Number(match[1]),
+    ...match[2] === void 0 ? {} : { renewedAt: Number(match[2]) }
+  };
+}
+function queueRecord(id6, state2, renewedAt) {
+  return `${id6} ${state2} ${renewedAt}
+`;
+}
+function startQueueRenewal(holder, id6) {
+  let pending = Promise.resolve();
+  let timer2;
+  let state2 = "choosing";
+  const enqueue = (write3) => {
+    pending = pending.catch(() => void 0).then(async () => {
+      const record11 = await readLockRecord(holder);
+      if (record11 === void 0 || parseQueueEntry(record11, id6) === void 0) {
+        if (timer2 !== void 0) clearInterval(timer2);
+        timer2 = void 0;
+        return;
+      }
+      await write3();
+    });
+    return pending;
+  };
+  timer2 = setInterval(() => {
+    void enqueue(() => atomicWritePrivate(holder, queueRecord(id6, state2, Date.now()))).catch(() => void 0);
+  }, QUEUE_RENEW_MS);
+  timer2.unref();
+  return {
+    publish: async (next) => {
+      state2 = next;
+      await enqueue(() => atomicWritePrivate(holder, queueRecord(id6, next, Date.now())));
+    },
+    stop: async () => {
+      if (timer2 !== void 0) clearInterval(timer2);
+      timer2 = void 0;
+      await pending.catch(() => void 0);
+    }
+  };
 }
 var ServerCredentialsInvalidError = class extends Error {
   code = "SERVER_CREDENTIALS_INVALID";
@@ -84860,14 +84906,14 @@ async function participants(lock) {
     const path = join3(dirname2(lock), name2);
     const record11 = await readLockRecord(path);
     if (record11 === void 0) continue;
-    const match = new RegExp(`^${id6} (choosing|[1-9]\\d*)\\n$`).exec(record11);
-    if (match === null) throw new ServerCredentialsBusyError();
+    const entry = parseQueueEntry(record11, id6);
+    if (entry === void 0) throw new ServerCredentialsBusyError();
     const pid = Number(id6.slice(0, id6.indexOf("-")));
-    if (await ownerExited(pid)) {
+    if (ownerExited(pid, entry.renewedAt)) {
       await rm2(path, { force: true });
       continue;
     }
-    const ticket = match[1] === "choosing" ? void 0 : Number(match[1]);
+    const ticket = entry.state === "choosing" ? void 0 : entry.state;
     if (ticket !== void 0 && !Number.isSafeInteger(ticket)) throw new ServerCredentialsBusyError();
     result.push({ id: id6, ...ticket === void 0 ? {} : { ticket } });
   }
@@ -84911,8 +84957,12 @@ async function readQueueMarker(lock) {
     throw error62;
   }
 }
-async function ownerExited(pid) {
+function ownerExited(pid, renewedAt) {
   if (pid < 1 || pid > 2147483647 || pid === process.pid) return false;
+  if (processAbsent(pid)) return true;
+  return renewedAt !== void 0 && Date.now() - renewedAt > QUEUE_STALE_MS;
+}
+function processAbsent(pid) {
   try {
     process.kill(pid, 0);
     return false;
@@ -86076,7 +86126,7 @@ function parseIpv6(value) {
 }
 
 // packages/plugin/src/version.ts
-var PLUGIN_VERSION = "0.6.5";
+var PLUGIN_VERSION = "0.6.8";
 
 // packages/plugin/src/server-api.ts
 var TERMINAL_CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/u;
@@ -90017,20 +90067,22 @@ var LOCK_FILE_NAME = "device.lock";
 var LOCK_TIMEOUT_MS = 15e3;
 var LOCK_RETRY_INITIAL_MS = 20;
 var LOCK_RETRY_MAX_MS = 200;
+var LOCK_RENEW_MS = 1e3;
+var LOCK_STALE_MS = 1e4;
 async function withIdentityLock(directory, operation) {
   const lockPath = join5(directory, LOCK_FILE_NAME);
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   let delay2 = LOCK_RETRY_INITIAL_MS;
   for (; ; ) {
     try {
-      await writeFile2(lockPath, `${process.pid}
-`, { encoding: "utf8", mode: 384, flag: "wx" });
+      await writeFile2(lockPath, lockRecord(process.pid, Date.now()), { encoding: "utf8", mode: 384, flag: "wx" });
       break;
     } catch (error62) {
       if (!await isLockContention2(error62, lockPath)) throw error62;
       if (await takeOverLockOfExitedOwner(lockPath)) continue;
     }
     if (Date.now() >= deadline) {
+      reportUnreclaimableLock(lockPath);
       throw new IdentityInvalidError(
         "device identity is locked by another process; stop other DSH instances and retry",
         "IDENTITY_LOCKED"
@@ -90039,11 +90091,54 @@ async function withIdentityLock(directory, operation) {
     await new Promise((resolve10) => setTimeout(resolve10, delay2));
     delay2 = Math.min(delay2 * 2, LOCK_RETRY_MAX_MS);
   }
+  const renewal = startLockRenewal(lockPath);
   try {
     return await operation();
   } finally {
+    await renewal.stop();
     await rm3(lockPath, { force: true });
   }
+}
+function lockRecord(pid, renewedAt) {
+  return `${pid} ${renewedAt}
+`;
+}
+function parseLockRecord(record11) {
+  const match = /^(\d+)(?: (\d+))?\n$/.exec(record11);
+  if (match === null) return void 0;
+  const pid = Number(match[1]);
+  if (pid === 0 || pid > 2147483647) return void 0;
+  return match[2] === void 0 ? { pid } : { pid, renewedAt: Number(match[2]) };
+}
+function startLockRenewal(lockPath) {
+  let pending = Promise.resolve();
+  let timer2;
+  const renew = () => {
+    pending = pending.then(async () => {
+      const holder = parseLockRecord(await readLockRecord2(lockPath) ?? "");
+      if (holder?.pid !== process.pid) {
+        if (timer2 !== void 0) clearInterval(timer2);
+        timer2 = void 0;
+        return;
+      }
+      await writeFile2(lockPath, lockRecord(process.pid, Date.now()), { encoding: "utf8", mode: 384 }).catch(() => void 0);
+    });
+  };
+  timer2 = setInterval(renew, LOCK_RENEW_MS);
+  timer2.unref();
+  return {
+    stop: async () => {
+      if (timer2 !== void 0) clearInterval(timer2);
+      timer2 = void 0;
+      await pending;
+    }
+  };
+}
+function reportUnreclaimableLock(lockPath) {
+  void readLockRecord2(lockPath).then((record11) => {
+    const holder = record11 === void 0 ? void 0 : parseLockRecord(record11);
+    console.warn(holder === void 0 ? `ds-harness-remote: device identity stayed locked; ${lockPath} does not name a usable holder. Remove it once no Harness instance is running.` : `ds-harness-remote: device identity stayed locked; ${lockPath} names process ${holder.pid}${holder.renewedAt === void 0 ? "" : `, last renewed ${Math.round((Date.now() - holder.renewedAt) / 1e3)}s ago`}. Stop that process or remove the lock once no Harness instance is running.`);
+  }, () => void 0);
 }
 async function isLockContention2(error62, lockPath) {
   if (!isNodeError(error62)) return false;
@@ -90065,20 +90160,22 @@ ${record11}`;
   );
   if (claimPath === lockPath) return false;
   if (!await acquireTakeoverClaim(claimPath, depth, reclaimed)) return false;
+  const renewal = startLockRenewal(claimPath);
   try {
     if (await readLockRecord2(lockPath) !== record11 || !ownerExited2(record11)) return false;
     await rm3(lockPath, { force: true });
     reclaimed?.add(lockPath);
+    reportTakeover(lockPath, record11);
     return true;
   } finally {
+    await renewal.stop();
     await rm3(claimPath, { force: true }).catch(() => void 0);
   }
 }
 async function acquireTakeoverClaim(claimPath, depth, reclaimed) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await writeFile2(claimPath, `${process.pid}
-`, { encoding: "utf8", mode: 384, flag: "wx" });
+      await writeFile2(claimPath, lockRecord(process.pid, Date.now()), { encoding: "utf8", mode: 384, flag: "wx" });
       return true;
     } catch (error62) {
       if (!await isLockContention2(error62, claimPath)) throw error62;
@@ -90095,9 +90192,12 @@ async function readLockRecord2(lockPath) {
   }
 }
 function ownerExited2(record11) {
-  if (!/^\d+\n$/.test(record11)) return false;
-  const pid = Number(record11.trim());
-  if (pid === 0 || pid > 2147483647) return false;
+  const owner = parseLockRecord(record11);
+  if (owner === void 0 || owner.pid === process.pid) return false;
+  if (processAbsent2(owner.pid)) return true;
+  return owner.renewedAt !== void 0 && Date.now() - owner.renewedAt >= LOCK_STALE_MS;
+}
+function processAbsent2(pid) {
   if (pid === process.pid) return false;
   try {
     process.kill(pid, 0);
@@ -90105,6 +90205,11 @@ function ownerExited2(record11) {
   } catch (error62) {
     return isNodeError(error62) && error62.code === "ESRCH";
   }
+}
+function reportTakeover(lockPath, record11) {
+  const owner = parseLockRecord(record11);
+  if (owner === void 0) return;
+  console.warn(owner.renewedAt === void 0 || processAbsent2(owner.pid) ? `ds-harness-remote: removed the stale identity lock ${lockPath}; process ${owner.pid} no longer exists.` : `ds-harness-remote: removed the stale identity lock ${lockPath}; process ${owner.pid} is live but stopped renewing it ${Math.round((Date.now() - owner.renewedAt) / 1e3)}s ago, so it is not that holder.`);
 }
 function isScopedClientDirectory(directory) {
   return /[\\/]servers[\\/][a-f0-9]{24}[\\/]client$/.test(directory);
@@ -103647,11 +103752,21 @@ var HarnessRemoteBridge = class {
       const path = typeof args.path === "string" ? args.path : "";
       const relative6 = path.replaceAll("\\", "/");
       if (relative6.length === 0 || relative6.startsWith("/") || /^[a-z][a-z\d+.-]*:/iu.test(relative6) || relative6.includes("\0")) {
-        throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is outside the workspace.", "outside-root");
+        throw this.denyWorkspacePath("base-file-absolute", "outside-root", endpoint, {
+          requested: path,
+          root: sessionWorkspace.root,
+          cwd: sessionWorkspace.cwd,
+          baseFile: rawBaseFile
+        });
       }
       const baseSegments = process.platform === "win32" ? rawBaseFile.replaceAll("\\", "/").split("/") : rawBaseFile.split("/");
       if (baseSegments.some((segment) => segment === "..")) {
-        throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is outside the workspace.", "outside-root");
+        throw this.denyWorkspacePath("base-file-dot-dot", "outside-root", endpoint, {
+          requested: path,
+          root: sessionWorkspace.root,
+          cwd: sessionWorkspace.cwd,
+          baseFile: rawBaseFile
+        });
       }
       const safeBaseRel = await this.verifyWorkspacePathContainment(sessionWorkspace.root, rawBaseFile, endpoint, sessionWorkspace.cwd);
       const baseCandidate = resolve9(sessionWorkspace.root, safeBaseRel);
@@ -103662,7 +103777,11 @@ var HarnessRemoteBridge = class {
       const path = typeof args.path === "string" ? args.path : ".";
       const pathSegments = process.platform === "win32" ? path.replaceAll("\\", "/").split("/") : path.split("/");
       if (pathSegments.some((segment) => segment === "..")) {
-        throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is outside the workspace.", "outside-root");
+        throw this.denyWorkspacePath("path-dot-dot", "outside-root", endpoint, {
+          requested: path,
+          root: sessionWorkspace.root,
+          cwd: sessionWorkspace.cwd
+        });
       }
       safeRel = await this.verifyWorkspacePathContainment(sessionWorkspace.root, path, endpoint, sessionWorkspace.cwd);
     }
@@ -103701,17 +103820,25 @@ var HarnessRemoteBridge = class {
     }
     const cwd2 = await this.resolveWorkspaceRoot(sessionId, signal);
     if (!cwd2) {
+      this.logger?.warn("workspace root unavailable", { sessionId, rule: "resolver-empty" });
       throw workspaceFileFailure("WORKSPACE_UNAVAILABLE", "The workspace is unavailable.", "authority-unavailable");
     }
     try {
       const root2 = await realpath7(cwd2);
       const info = await stat9(root2);
       if (!info.isDirectory()) {
+        this.logger?.warn("workspace root is not a directory", { sessionId, cwdDir: cwd2, rootDir: root2, rule: "root-not-directory" });
         throw workspaceFileFailure("WORKSPACE_UNAVAILABLE", "The workspace is unavailable.", "root-invalid");
       }
       return { root: root2, cwd: cwd2 };
     } catch (error62) {
       if (error62 instanceof RpcError) throw error62;
+      this.logger?.warn("workspace root unavailable", {
+        sessionId,
+        cwdDir: cwd2,
+        rule: "root-stat-failed",
+        errno: error62?.code ?? "unknown"
+      });
       throw workspaceFileFailure("WORKSPACE_UNAVAILABLE", "The workspace is unavailable.", "authority-unavailable");
     }
   }
@@ -103721,60 +103848,96 @@ var HarnessRemoteBridge = class {
    * must not turn an in-root file into a denial. The boundary itself is
    * unchanged: the canonical target must stay inside the canonical root.
    */
-  async verifyWorkspacePathContainment(root2, path, endpoint, cwd2 = root2) {
+  async verifyWorkspacePathContainment(rawRoot, rawPath, endpoint, rawCwd = rawRoot) {
+    const root2 = withoutExtendedLengthPrefix(rawRoot);
+    const cwd2 = withoutExtendedLengthPrefix(rawCwd);
+    const path = withoutExtendedLengthPrefix(rawPath);
     const supplied = isAbsolute10(path) ? resolve9(path) : resolve9(root2, path);
     const cwdRelative = relative5(resolve9(cwd2), supplied);
     const candidate = isAbsolute10(path) && !isPathOutside(cwdRelative) ? resolve9(root2, cwdRelative) : supplied;
+    const checked = { requested: rawPath, resolved: candidate, root: root2, cwd: cwd2 };
+    const lexicalRel = relative5(root2, candidate);
     if (process.platform === "win32") {
       const rootDrive = parse4(root2).root.toLowerCase();
       const candDrive = parse4(candidate).root.toLowerCase();
       if (rootDrive !== candDrive) {
-        throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is outside the workspace.", "outside-root");
+        throw this.denyWorkspacePath("volume-mismatch", "outside-root", endpoint, { ...checked, relative: lexicalRel });
       }
     }
-    if (isPathOutside(relative5(root2, candidate))) {
-      throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is outside the workspace.", "outside-root");
+    if (isPathOutside(lexicalRel)) {
+      throw this.denyWorkspacePath("lexical-escape", "outside-root", endpoint, { ...checked, relative: lexicalRel });
     }
     try {
       const rootLstat = await lstat5(root2);
       if (rootLstat.isSymbolicLink() || !rootLstat.isDirectory()) {
-        throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The workspace root is invalid or a symlink.", "root-invalid");
+        throw this.denyWorkspacePath(
+          "root-symlink-or-file",
+          "root-invalid",
+          endpoint,
+          checked,
+          "The workspace root is invalid or a symlink."
+        );
       }
       const rel = relative5(root2, candidate);
       const parts = rel.split(sep3).filter((p) => p.length > 0 && p !== ".");
       let currentPath = root2;
       for (let i = 0; i < parts.length - 1; i++) {
         currentPath = join17(currentPath, parts[i]);
-        if (isPathOutside(relative5(root2, currentPath))) {
-          throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is outside the workspace.", "outside-root");
+        const ancestorRel = relative5(root2, currentPath);
+        if (isPathOutside(ancestorRel)) {
+          throw this.denyWorkspacePath("ancestor-escape", "outside-root", endpoint, { ...checked, relative: ancestorRel });
         }
         const dirLstat = await lstat5(currentPath);
         if (dirLstat.isSymbolicLink()) {
-          throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "An ancestor directory is invalid or a symlink.", "symlink");
+          throw this.denyWorkspacePath(
+            "ancestor-symlink",
+            "symlink",
+            endpoint,
+            { ...checked, relative: ancestorRel },
+            "An ancestor directory is invalid or a symlink."
+          );
         }
         if (!dirLstat.isDirectory()) {
-          throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "An ancestor directory is invalid or a symlink.", "not-regular-file");
+          throw this.denyWorkspacePath(
+            "ancestor-not-directory",
+            "not-regular-file",
+            endpoint,
+            { ...checked, relative: ancestorRel },
+            "An ancestor directory is invalid or a symlink."
+          );
         }
       }
       const targetLstat = await lstat5(candidate);
       if (targetLstat.isSymbolicLink()) {
-        throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is not a regular file.", "symlink");
+        throw this.denyWorkspacePath(
+          "target-symlink",
+          "symlink",
+          endpoint,
+          { ...checked, relative: rel },
+          "The requested workspace path is not a regular file."
+        );
       }
       const canonical = await realpath7(candidate);
       if (process.platform === "win32") {
         const rootDrive = parse4(root2).root.toLowerCase();
         const canonicalDrive = parse4(canonical).root.toLowerCase();
         if (rootDrive !== canonicalDrive) {
-          throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is outside the workspace.", "outside-root");
+          throw this.denyWorkspacePath("volume-mismatch", "outside-root", endpoint, { ...checked, resolved: canonical });
         }
       }
       const canonicalRel = relative5(root2, canonical);
       if (isPathOutside(canonicalRel)) {
-        throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is outside the workspace.", "outside-root");
+        throw this.denyWorkspacePath("canonical-escape", "outside-root", endpoint, { ...checked, resolved: canonical, relative: canonicalRel });
       }
       const info = await stat9(canonical);
       if (endpoint !== "workspaceFiles/stat" && !info.isFile()) {
-        throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is not a regular file.", "not-regular-file");
+        throw this.denyWorkspacePath(
+          "target-not-file",
+          "not-regular-file",
+          endpoint,
+          { ...checked, resolved: canonical, relative: canonicalRel },
+          "The requested workspace path is not a regular file."
+        );
       }
       if (endpoint === "workspaceFiles/readAll" && Number(info.size) > MAX_READ_BYTES2) {
         throw workspaceFileFailure("WORKSPACE_TOO_LARGE", "The requested workspace file is too large.", "too-large");
@@ -103784,16 +103947,50 @@ var HarnessRemoteBridge = class {
       const dispatchedCanonical = await realpath7(dispatchedCandidate);
       const dispatchedRel = relative5(root2, dispatchedCanonical);
       if (isPathOutside(dispatchedRel)) {
-        throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is outside the workspace.", "outside-root");
+        throw this.denyWorkspacePath("dispatch-escape", "outside-root", endpoint, { ...checked, resolved: dispatchedCanonical, relative: dispatchedRel });
       }
       return safeRel;
     } catch (error62) {
       if (error62 instanceof RpcError) throw error62;
-      const reason = error62?.code === "ENOENT" ? "not-found" : "io";
-      throw workspaceFileFailure("WORKSPACE_PATH_DENIED", "The requested workspace path is unavailable.", reason);
+      const errno = error62?.code;
+      const reason = errno === "ENOENT" ? "not-found" : "io";
+      throw this.denyWorkspacePath(
+        errno === "ENOENT" ? "not-found" : "stat-failed",
+        reason,
+        endpoint,
+        checked,
+        "The requested workspace path is unavailable."
+      );
     }
   }
+  /**
+   * Builds a `WORKSPACE_PATH_DENIED` and writes the containment inputs behind it to
+   * the Host log, which is where a user can actually see them. Field names avoid the
+   * `SafeLogger` redaction keys, so `requested` and `rootDir` keep their path values;
+   * the wire payload carries only `reason` and `rule`, never a Host path.
+   */
+  denyWorkspacePath(rule, reason, endpoint, checked, message = "The requested workspace path is outside the workspace.") {
+    this.logger?.warn("workspace path containment denied", {
+      endpoint,
+      rule,
+      reason,
+      requested: checked.requested,
+      ...checked.resolved === void 0 ? {} : { resolvedPath: checked.resolved },
+      rootDir: checked.root,
+      ...checked.cwd === void 0 || checked.cwd === checked.root ? {} : { cwdDir: checked.cwd },
+      ...checked.relative === void 0 ? {} : { relativeToRoot: checked.relative },
+      ...checked.baseFile === void 0 ? {} : { baseFile: checked.baseFile },
+      ...process.platform === "win32" ? { requestedDrive: parse4(checked.resolved ?? checked.requested).root, rootDrive: parse4(checked.root).root } : {}
+    });
+    return workspaceFileFailure("WORKSPACE_PATH_DENIED", message, reason, rule);
+  }
 };
+function withoutExtendedLengthPrefix(path) {
+  if (process.platform !== "win32") return path;
+  if (path.startsWith("\\\\?\\UNC\\")) return "\\\\" + path.slice(8);
+  if (path.startsWith("\\\\?\\")) return path.slice(4);
+  return path;
+}
 function isPathOutside(rel) {
   if (rel === ".." || isAbsolute10(rel)) return true;
   if (process.platform === "win32") {
@@ -106446,7 +106643,12 @@ async function activate(ctx, readConfig, entryId, requireRemoteEvents = false) {
   }
   ctx.effect(() => ctx.on("credentials/record-updated", () => {
     if (closed || runtime === void 0) return;
-    void signInRelayWithFustaiAccount(ctx, runtime, logger2);
+    signInRelayWithFustaiAccount(ctx, runtime, logger2).catch((error62) => {
+      logger2.warn("FustAI relay sign-in could not complete", {
+        code: "RELAY_ACCOUNT_SIGN_IN_REJECTED",
+        message: error62 instanceof Error ? error62.message : String(error62)
+      });
+    });
   }), "ds-harness-remote account sign-in");
   await disableLegacyLoaderEntries(ctx, logger2);
   await ctx.effect(async () => {
@@ -106512,16 +106714,36 @@ function isEntryConfig(value) {
   return typeof value.get === "function";
 }
 async function signInRelayWithFustaiAccount(ctx, runtime, logger2) {
-  if (await runtime.hasStoredAuthorization()) return;
+  if (await runtime.hasStoredAuthorization()) {
+    logger2.info("FustAI relay sign-in skipped: a stored device credential already authorizes this Host", {
+      code: "RELAY_SIGN_IN_ALREADY_AUTHORIZED"
+    });
+    return;
+  }
   const account = readFustaiAccount(ctx);
-  if (account === void 0) return;
+  if (account === void 0) {
+    logger2.warn("FustAI relay sign-in skipped: the Desktop account service is unavailable", {
+      code: "RELAY_ACCOUNT_SERVICE_UNAVAILABLE",
+      accountService: "deepseekAccount"
+    });
+    return;
+  }
   let token;
   try {
     token = (await account.getPlatformSession())?.token;
-  } catch {
+  } catch (error62) {
+    logger2.warn("FustAI relay sign-in skipped: reading the Desktop account session failed", {
+      code: "RELAY_ACCOUNT_SESSION_READ_FAILED",
+      message: error62 instanceof Error ? error62.message : String(error62)
+    });
     return;
   }
-  if (token === void 0 || token.length === 0) return;
+  if (token === void 0 || token.length === 0) {
+    logger2.info("FustAI relay sign-in skipped: the Desktop holds no FustAI session", {
+      code: "RELAY_ACCOUNT_SESSION_ABSENT"
+    });
+    return;
+  }
   try {
     await runtime.authorizeWithFustaiToken(token);
     logger2.info("host authorized to the relay with the FustAI account");

@@ -1,4 +1,4 @@
-import type { PortalRenderer } from './types.js'
+import type { PortalRenderer } from './types.js';
 /**
  * Escape shell ancestors that establish a fixed-position containing block.
  *
@@ -16,5 +16,5 @@ import type { PortalRenderer } from './types.js'
  * non-element container. In every case the layer degrades to inline rendering
  * instead of vanishing or crashing the slot.
  */
-export declare function renderBodyPortal(portal: PortalRenderer | undefined, children: unknown): unknown
+export declare function renderBodyPortal(portal: PortalRenderer | undefined, children: unknown): unknown;
 //# sourceMappingURL=portal.d.ts.map

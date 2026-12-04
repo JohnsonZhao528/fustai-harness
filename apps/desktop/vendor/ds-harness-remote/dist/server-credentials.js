@@ -92,6 +92,16 @@ export async function assertRefreshQueueIdle(directory) {
     if ((await participants(lock)).length > 0)
         throw new ServerCredentialsBusyError();
 }
+/**
+ * Restamp cadence for a published queue record and the window after which an unmoved stamp proves the entry
+ * has no live holder behind it. The pid alone cannot settle that: a reboot or a recycled pid keeps an exited
+ * holder answering to `process.kill(pid, 0)` forever, which strands the queue and fails every refresh with
+ * {@link ServerCredentialsBusyError}. Ten missed renewals is beyond any pause that still expects to finish its
+ * work, and {@link QUEUE_STALE_MS} stays shorter than the 15-second wait so an abandoned entry leaves the
+ * queue within one wait.
+ */
+const QUEUE_RENEW_MS = 1_000;
+const QUEUE_STALE_MS = 10_000;
 async function withQueueLock(lock, operation) {
     await mkdir(dirname(lock), { recursive: true, mode: 0o700 });
     const deadline = Date.now() + 15_000;
@@ -99,16 +109,17 @@ async function withQueueLock(lock, operation) {
     const id = `${process.pid}-${uuidV7()}`;
     const holder = `${lock}.holder-${id}`;
     // Publish intent first. A later contender must see this record before it chooses a ticket.
-    await publishExclusive(holder, `${id} choosing\n`);
+    await publishExclusive(holder, queueRecord(id, 'choosing', Date.now()));
+    const entry = startQueueRenewal(holder, id);
     try {
-        const ticket = 1 + (await participants(lock)).reduce((max, entry) => Math.max(max, entry.ticket ?? 0), 0);
+        const ticket = 1 + (await participants(lock)).reduce((max, item) => Math.max(max, item.ticket ?? 0), 0);
         if (!Number.isSafeInteger(ticket))
             throw new ServerCredentialsBusyError();
-        await atomicWritePrivate(holder, `${id} ${ticket}\n`);
+        await entry.publish(ticket);
         for (;;) {
             const entries = await participants(lock);
-            const preceding = entries.some(entry => entry.id !== id && (entry.ticket === undefined
-                || entry.ticket < ticket || (entry.ticket === ticket && entry.id < id)));
+            const preceding = entries.some(item => item.id !== id && (item.ticket === undefined
+                || item.ticket < ticket || (item.ticket === ticket && item.id < id)));
             if (!preceding)
                 break;
             if (Date.now() >= deadline)
@@ -118,8 +129,72 @@ async function withQueueLock(lock, operation) {
         return await operation();
     }
     finally {
+        await entry.stop();
         await rm(holder, { force: true });
     }
+}
+/**
+ * The entry a holder record states. A record written before renewal existed names only the position, and its
+ * absent stamp leaves the verdict to the pid probe alone.
+ * @param record Holder file contents.
+ * @param id Queue identifier this record must name.
+ */
+function parseQueueEntry(record, id) {
+    const match = new RegExp(`^${id} (choosing|[1-9]\\d*)(?: (\\d+))?\\n$`).exec(record);
+    if (match === null)
+        return undefined;
+    return {
+        state: match[1] === 'choosing' ? 'choosing' : Number(match[1]),
+        ...(match[2] === undefined ? {} : { renewedAt: Number(match[2]) }),
+    };
+}
+/** Queue record naming the holder, its advertised position, and the moment it was stamped. */
+function queueRecord(id, state, renewedAt) {
+    return `${id} ${state} ${renewedAt}\n`;
+}
+/**
+ * Restamp `holder` for as long as this process holds its place in the queue.
+ * @param holder Queue record this process published at `lock`.
+ * @param id Queue identifier the record names.
+ */
+function startQueueRenewal(holder, id) {
+    let pending = Promise.resolve();
+    let timer;
+    let state = 'choosing';
+    const enqueue = (write) => {
+        pending = pending.catch(() => undefined).then(async () => {
+            const record = await readLockRecord(holder);
+            // A contender removed the record after this process fell behind its stamp window. Writing it back would
+            // put an entry whose work is finished or abandoned back into the queue, so this holder stops vouching
+            // for it.
+            if (record === undefined || parseQueueEntry(record, id) === undefined) {
+                if (timer !== undefined)
+                    clearInterval(timer);
+                timer = undefined;
+                return;
+            }
+            await write();
+        });
+        return pending;
+    };
+    timer = setInterval(() => {
+        // A restamp that fails leaves the previous stamp in place; the next tick tries again before the window
+        // that would let a contender claim the entry has passed.
+        void enqueue(() => atomicWritePrivate(holder, queueRecord(id, state, Date.now()))).catch(() => undefined);
+    }, QUEUE_RENEW_MS);
+    timer.unref();
+    return {
+        publish: async (next) => {
+            state = next;
+            await enqueue(() => atomicWritePrivate(holder, queueRecord(id, next, Date.now())));
+        },
+        stop: async () => {
+            if (timer !== undefined)
+                clearInterval(timer);
+            timer = undefined;
+            await pending.catch(() => undefined);
+        },
+    };
 }
 export class ServerCredentialsInvalidError extends Error {
     code = 'SERVER_CREDENTIALS_INVALID';
@@ -171,16 +246,17 @@ async function participants(lock) {
         const record = await readLockRecord(path);
         if (record === undefined)
             continue;
-        const match = new RegExp(`^${id} (choosing|[1-9]\\d*)\\n$`).exec(record);
-        if (match === null)
+        const entry = parseQueueEntry(record, id);
+        if (entry === undefined)
             throw new ServerCredentialsBusyError();
         const pid = Number(id.slice(0, id.indexOf('-')));
-        // A unique path cannot become a new owner's record. Dead records can leave the queue.
-        if (await ownerExited(pid)) {
+        // A unique path cannot become a new owner's record. An entry its holder no longer keeps live can leave
+        // the queue.
+        if (ownerExited(pid, entry.renewedAt)) {
             await rm(path, { force: true });
             continue;
         }
-        const ticket = match[1] === 'choosing' ? undefined : Number(match[1]);
+        const ticket = entry.state === 'choosing' ? undefined : entry.state;
         if (ticket !== undefined && !Number.isSafeInteger(ticket))
             throw new ServerCredentialsBusyError();
         result.push({ id, ...(ticket === undefined ? {} : { ticket }) });
@@ -235,9 +311,27 @@ async function readQueueMarker(lock) {
         throw error;
     }
 }
-async function ownerExited(pid) {
+/**
+ * Whether a queue entry has no live holder behind it.
+ *
+ * A pid probe settles nothing by itself. `process.kill(pid, 0)` reports success once the operating system has
+ * recycled that pid for an unrelated process, which is the ordinary outcome after a restart, and it reports
+ * success for a stopped one. Only the entry's renewal stamp shows that the holder is still running its own
+ * wait loop, so a live pid whose stamp has stopped advancing past {@link QUEUE_STALE_MS} proves an entry its
+ * holder can no longer remove. A record written before renewal existed carries no stamp and is judged by its
+ * pid alone.
+ * @param pid Holder process id from the record's name.
+ * @param renewedAt When the holder last restamped the record; undefined for a pre-renewal record.
+ * @returns Whether the entry can leave the queue.
+ */
+function ownerExited(pid, renewedAt) {
     if (pid < 1 || pid > 2147483647 || pid === process.pid)
         return false;
+    if (processAbsent(pid))
+        return true;
+    return renewedAt !== undefined && Date.now() - renewedAt > QUEUE_STALE_MS;
+}
+function processAbsent(pid) {
     try {
         process.kill(pid, 0);
         return false;

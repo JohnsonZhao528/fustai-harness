@@ -1,15 +1,23 @@
-# FustAI モバイル接続
+# DS Harness Remote
 
-スマートフォンの FustAI アプリとこのパソコンを接続し、会話をこのパソコンで続けます。パソコンは起動したままネットワークに接続しておく必要があります。
+[公式サイト](https://dsh.r2049.cn/) · [Web クライアント](https://dsh.r2049.cn/app) · [iOS ベータ](https://github.com/liguobao/ds-harness-remote/issues/20) · [Android ダウンロード](https://github.com/liguobao/ds-harness-remote/releases/latest)
 
-## 使い方
+**P2P ネットワークで直接接続**し、別のパソコン、ブラウザー、スマートフォンから、作業用パソコン上の DeepSeek Harness を引き続き使えます。ワークスペース、セッション、ツール、プロジェクト設定は元のパソコンに保持されます。
 
-1. パソコンとスマートフォンで同じ FustAI アカウントにサインインします。
-2. パソコンでこのプラグインを有効にします。起動時に現在の FustAI アカウントでホストが自動登録されます。
-3. スマートフォンのアプリで実行場所としてこのパソコンを選ぶと、会話を続けられます。
+## 主な機能
 
-## 補足
+- Harness のワークスペースとセッションを開き、メッセージ送信、モデル切り替え、タスク中断、承認操作ができます。
+- 設定済みの CodeX、Claude Code、Pi、OpenCode などのワークスペースに接続できます。
+- ワークスペースのファイル閲覧、プレビュー、有効化済みのリモートターミナルを利用できます。
+- **P2P 直接接続を優先**：端末間で直接データを転送し、接続後のセッションデータは中継サーバーを経由しません。ホストのパブリック IP や公開ポートは不要です。
+- **通信は常にエンドツーエンド暗号化**：直接接続できない場合は TURN または Relay に自動で切り替えます。中継サーバーはセッションの内容を復号できません。
 
-- パソコンがオフラインのときは、スマートフォン側にオフラインと表示されるだけです。サーバーアドレスの入力や QR コードの読み取りは不要です。
-- セッション、ワークスペース、ファイルはこのパソコンに残ります。端末間はエンドツーエンド暗号化の P2P で接続し、直結できない場合は中継を使用しますが、中継は内容を復号できません。
-- スマートフォンはパソコンに接続せず、単体でも動作します。
+## 使い始めるには
+
+1. 作業用パソコンにプラグインをインストールして有効化し、サイドバーの **Remote** からログインします。
+2. 別のパソコンの Remote、[ブラウザー](https://dsh.r2049.cn/app)、[iOS アプリ（ベータ）](https://github.com/liguobao/ds-harness-remote/issues/20)、[Android アプリ](https://github.com/liguobao/ds-harness-remote/releases/latest)、または [DSH Go](https://github.com/ccch1mneyyy/dsh-go) で同じアカウントにログインします。
+3. オンラインのホストとワークスペースを選択します。作業用パソコンは起動し、インターネットに接続したままにしてください。
+
+[DSH Go](https://github.com/ccch1mneyyy/dsh-go) はサードパーティー製の DeepSeek Harness Android クライアントです。スマートフォン上で DSH を実行するほか、本プラグイン経由でパソコン上の DSH にリモート接続できます。
+
+[詳しい使い方](https://github.com/liguobao/ds-harness-remote/blob/main/README.ja.md) · [セルフホスティング](https://github.com/liguobao/ds-harness-remote/blob/main/apps/server/README.md) · [問題を報告](https://github.com/liguobao/ds-harness-remote/issues)

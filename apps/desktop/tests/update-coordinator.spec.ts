@@ -15,16 +15,18 @@ vi.mock('electron-updater', () => ({
 const { DesktopUpdateCoordinator } = await import('../src/update-coordinator.ts')
 
 describe('desktop release metadata', () => {
-  it('accepts one exact release identity for Electron and dsh', () => {
+  it('accepts independent Electron and dsh versions', () => {
     expect(parseDesktopRelease({
       schemaVersion: 1,
       version: '1.2.3',
+      dshVersion: '0.2.8',
       hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,
       nodeVersion: '24.17.0',
       pnpmVersion: '11.7.0',
     })).toEqual({
       schemaVersion: 1,
       version: '1.2.3',
+      dshVersion: '0.2.8',
       hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,
       nodeVersion: '24.17.0',
       pnpmVersion: '11.7.0',
@@ -35,11 +37,13 @@ describe('desktop release metadata', () => {
     const base = {
       schemaVersion: 1,
       version: '1.2.3',
+      dshVersion: '0.2.8',
       hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,
       nodeVersion: '24.17.0',
       pnpmVersion: '11.7.0',
     }
     expect(() => parseDesktopRelease({ ...base, version: 'latest' })).toThrow(/invalid desktop release metadata/u)
+    expect(() => parseDesktopRelease({ ...base, dshVersion: 'latest' })).toThrow(/invalid desktop release metadata/u)
     expect(() => parseDesktopRelease({ ...base, hostProtocolVersion: 999 })).toThrow(/invalid desktop release metadata/u)
   })
 })

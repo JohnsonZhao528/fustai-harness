@@ -1,2 +1,2 @@
-export type HarnessMode = 'local' | 'remote'
+export type HarnessMode = 'local' | 'remote';
 //# sourceMappingURL=harness-target.d.ts.map

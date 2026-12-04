@@ -24,6 +24,8 @@ Electron 拥有 `.dsh/profiles/desktop` 保留 profile。[内置运行时决策]
 
 一个 Desktop 发布号同时标识 Electron 产物及其精确的 `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-desktop-host` 依赖。发布不能在构建或运行时选择不同的核心版本。因此，即使壳代码没有变化，更新 dsh 也必须产生新的 Electron 发布。
 
+其中「一个编号同时标识两者」已被取代：[版本解耦决策](2026-12-04-desktop-version-and-bundled-plugin-staging.zh.md) 把内置核心单独记录为 `dshVersion`，与 Desktop 的 `version` 无关，因此重新制作安装包不必改动 dsh 基线。一个发布仍然只携带一个内置核心，且构建或运行时都不能另选；本文继续拥有签名、进程归属、更新流程与发布。
+
 Desktop Host 为保留 profile 提供共享 Web 插件管理器，并通过启动器信息提供内置 pnpm。CLI 保留 `desktop` 名称的所有大小写变体，并拒绝针对它的启动、配置 dump 和插件管理请求。Electron 在 profile 恢复或 Host 启动前获取进程生命周期单实例锁；后续启动只会聚焦或重建主窗口，不会接触 profile 状态。
 
 ## 归属

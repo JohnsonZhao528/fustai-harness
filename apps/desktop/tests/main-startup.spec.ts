@@ -161,7 +161,7 @@ const harness = await vi.hoisted(async () => {
     setAppLogsPath: vi.fn(),
     getPath: vi.fn<(name: string) => string>(),
     setAboutPanelOptions: vi.fn<(options: Electron.AboutPanelOptionsOptions) => void>(),
-    requestSingleInstanceLock: () => true,
+    requestSingleInstanceLock: vi.fn(() => true),
     setAsDefaultProtocolClient: vi.fn(),
     exit: vi.fn(),
     relaunch: vi.fn(),
@@ -251,6 +251,7 @@ const harness = await vi.hoisted(async () => {
       publishUpdate = undefined
       updateState = { phase: 'idle' }
       updateCheck.mockReset().mockImplementation(async () => updateState)
+      app.requestSingleInstanceLock.mockReset().mockImplementation(() => true)
       loginShell.mockReset().mockImplementation(base => readLoginShell(base))
       updateDownload.mockReset().mockImplementation(async () => updateState)
       updateInstall.mockReset().mockImplementation(async () => updateState)
@@ -316,7 +317,9 @@ vi.mock('../src/login-shell-environment.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/login-shell-environment.ts')>(),
   readDesktopLoginShellEnvironment: harness.loginShell,
 }))
-vi.mock('../src/runtime-tree.ts', () => ({ readDesktopRuntime: () => ({ release: { version: '1.0.0' } }) }))
+vi.mock('../src/runtime-tree.ts', () => ({
+  readDesktopRuntime: () => ({ release: { version: '1.0.0', dshVersion: '0.2.8' } }),
+}))
 vi.mock('../src/paths.ts', () => ({ resolveDesktopPaths: () => ({ profile: 'desktop-test-profile' }) }))
 vi.mock('../src/project-manager.ts', () => ({
   DesktopProjectManager: class {
@@ -801,6 +804,91 @@ describe('desktop main startup', () => {
       harness.app.removeAllListeners('before-quit')
       rmSync(directory, { recursive: true, force: true })
     }
+  })
+
+  /** Point the default journal location at a fresh directory; @returns the events this process recorded. */
+  function journalEvents(): () => string[] {
+    const directory = mkdtempSync(join(tmpdir(), 'dsh-desktop-exit-journal-'))
+    const other = harness.app.getPath.getMockImplementation() ?? ((name: string) => `desktop-test-${name}`)
+    harness.app.getPath.mockImplementation(name => name === 'logs' ? directory : other(name))
+    onTestFinished(() => { rmSync(directory, { recursive: true, force: true }) })
+    return () => {
+      const files = readdirSync(directory).filter(name => name.endsWith('.jsonl'))
+      expect(files).toHaveLength(1)
+      return files.flatMap(name => readFileSync(join(directory, name), 'utf8').trim().split('\n')
+        .map(line => (JSON.parse(line) as { event: string }).event))
+    }
+  }
+
+  /** Keep only the quit attribution, so an update milestone cannot hide or fake it. @param events recorded events */
+  function quitEvents(events: readonly string[]): string[] {
+    return events.filter(event => event.startsWith('quit'))
+  }
+
+  it('records process start in the application logs directory without any opt-in variable', async () => {
+    const events = journalEvents()
+    await readyForUpdate()
+    expect(events()).toEqual(['started'])
+  })
+
+  it('names the window-all-closed trigger and the confirmation that approved it', async () => {
+    const events = journalEvents()
+    const host = await readyForUpdate()
+    harness.app.emit('window-all-closed')
+    await vi.advanceTimersByTimeAsync(0)
+    await host.stopping.promise
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+    expect(events()).toEqual(['started', 'quit-source-window-all-closed', 'quit-confirmed', 'quit-requested'])
+  })
+
+  it('records a declined quit as the only trace that one was attempted', async () => {
+    const events = journalEvents()
+    // Only a booted workspace answers the quit inspection, and only an answer can open the box.
+    const host = await readyWorkspace()
+    host.inspectQuit.mockResolvedValue({ activeTasks: true, scheduledTasks: false })
+    harness.app.quit()
+    await vi.waitFor(() => expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce())
+    expect(quitEvents(events())).toEqual(['quit-declined'])
+    expect(host.stop).not.toHaveBeenCalled()
+    // Teardown quits again; a declined confirmation never resolves quit without this.
+    harness.app.removeAllListeners('before-quit')
+  })
+
+  it('attributes the quit that a rejected confirmation lets through', async () => {
+    const events = journalEvents()
+    const host = await readyWorkspace()
+    host.inspectQuit.mockResolvedValue({ activeTasks: true, scheduledTasks: false })
+    harness.dialog.showMessageBox.mockRejectedValueOnce(new Error('native dialog unavailable'))
+    harness.app.quit()
+    await vi.waitFor(() => expect(host.stop).toHaveBeenCalled())
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+    // The unattributed failure is the self-exit suspect: it must not look like an approved quit.
+    expect(quitEvents(events())).toEqual(['quit-confirmation-failed', 'quit-requested'])
+  })
+
+  it('names a session-ending quit separately from the confirmation paths', async () => {
+    const events = journalEvents()
+    const host = await readyForUpdate()
+    // The Windows log-off signal arrives on the window, and it must outrank the confirmation dialog.
+    harness.windows[0]!.emit('session-end', { reasons: ['shutdown'] })
+    host.inspectQuit.mockResolvedValue({ activeTasks: true, scheduledTasks: false })
+    harness.app.quit()
+    await vi.waitFor(() => expect(host.stop).toHaveBeenCalled())
+    host.exited.resolve()
+    await harness.quitCompleted.promise
+    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
+    expect(events()).toEqual(['started', 'quit-source-session-ending', 'quit-requested'])
+  })
+
+  it('attributes the silent quit of a process that lost the single-instance lock', async () => {
+    const events = journalEvents()
+    harness.app.requestSingleInstanceLock.mockImplementationOnce(() => false)
+    await expect(import('../src/main.ts')).resolves.toBeDefined()
+    expect(events()).toEqual(['started', 'quit-source-single-instance-lost'])
+    expect(harness.app.quit).toHaveBeenCalledOnce()
+    expect(harness.handlers.size).toBe(0)
   })
 
   it('accepts product IPC only from the current application top frame in the owned main window', async () => {
@@ -1567,7 +1655,7 @@ describe('desktop main startup', () => {
     expect(host.stop).not.toHaveBeenCalled()
     expect(request.mock.calls[0]![1]!.headers).toMatchObject({
       'x-client-bundle-id': '', 'x-client-platform': 'desktop-win', 'x-client-version': '1.2.3',
-      'x-client-arch': 'x64', 'x-client-update-channel': 'nightly', 'x-client-bundled-dsh-version': '1.0.0',
+      'x-client-arch': 'x64', 'x-client-update-channel': 'nightly', 'x-client-bundled-dsh-version': '0.2.8',
       'x-client-locale': 'en_US', 'x-client-timezone-offset': String(-new Date().getTimezoneOffset() * 60),
     })
   })

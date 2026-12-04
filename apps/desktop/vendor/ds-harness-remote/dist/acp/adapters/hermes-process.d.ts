@@ -1,9 +1,9 @@
-import type { SafeLogger } from '../../logging.js'
-import type { CursorAcpOptions, SpawnCursorAcp } from './cursor-process.js'
-import { ClaudeAcpClient } from './claude-process.js'
+import type { SafeLogger } from '../../logging.js';
+import type { CursorAcpOptions, SpawnCursorAcp } from './cursor-process.js';
+import { ClaudeAcpClient } from './claude-process.js';
 /** Default executables on PATH; a Host may override either through `acp.backends`. */
-export declare const HERMES_ACP_COMMAND = 'hermes'
-export declare const HERMES_ACP_ARGS: readonly ['acp']
+export declare const HERMES_ACP_COMMAND = "hermes";
+export declare const HERMES_ACP_ARGS: readonly ["acp"];
 /**
  * Host-local Hermes Agent (`hermes acp`, `hermes-acp`, `hermes.exe acp`).
  *
@@ -18,6 +18,6 @@ export declare const HERMES_ACP_ARGS: readonly ['acp']
  * dedicated `hermes-acp` shim configures `command: "hermes-acp"` with empty args.
  */
 export declare class HermesAcpClient extends ClaudeAcpClient {
-  constructor(binary?: string, logger?: SafeLogger, spawnAcp?: SpawnCursorAcp, options?: Pick<CursorAcpOptions, 'args' | 'cwd'>)
+    constructor(binary?: string, logger?: SafeLogger, spawnAcp?: SpawnCursorAcp, options?: Pick<CursorAcpOptions, 'args' | 'cwd'>);
 }
 //# sourceMappingURL=hermes-process.d.ts.map

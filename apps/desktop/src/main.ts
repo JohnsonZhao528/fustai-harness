@@ -42,7 +42,7 @@ import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashRep
 import { openWelcomeWindow } from './welcome-window.ts'
 import { WELCOME_IPC, needsWelcome, type WelcomeNotice } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
-import { DesktopUpdateJournal } from './update-journal.ts'
+import { DesktopUpdateJournal, pruneUpdateJournals, type DesktopUpdateJournalAction } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
 import { desktopUpdateErrorSummary, presentDesktopUpdate } from './update-presentation.ts'
@@ -83,6 +83,44 @@ const rendererConsole = new RendererConsoleTail()
 // Platform-conventional logs directory (macOS ~/Library/Logs/<name>, otherwise under userData);
 // set before ready so the first fatal report already resolves under it.
 app.setAppLogsPath()
+
+/** This process's journal; opened on first need so the single-instance loser, which never reaches `main`, records its exit. */
+let exitJournal: DesktopUpdateJournal | undefined
+let exitJournalOpened = false
+
+/**
+ * Open the journal that attributes every quit, in the directory set by `DSH_DESKTOP_UPDATE_JOURNAL_DIR`
+ * when present and in the application logs directory otherwise.
+ * @returns The journal, or undefined when the product logs directory rejected it; a qualification
+ * directory failure propagates because incomplete evidence must stop that run.
+ */
+function openExitJournal(): DesktopUpdateJournal | undefined {
+  if (exitJournalOpened) return exitJournal
+  exitJournalOpened = true
+  const override = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
+  if (override !== undefined) {
+    exitJournal = new DesktopUpdateJournal(override, app.getVersion(), { strict: true })
+    return exitJournal
+  }
+  try {
+    exitJournal = new DesktopUpdateJournal(app.getPath('logs'), app.getVersion())
+  } catch (error) {
+    console.error('dsh desktop: exit journal unavailable; quits will not be attributed', error)
+  }
+  return exitJournal
+}
+
+/**
+ * Record the quit path that reached this call; attribution never delays or blocks shutdown.
+ * @param action - closed name of the trigger, so a log reader can identify the path without free text.
+ */
+function journalQuit(action: DesktopUpdateJournalAction): void {
+  try {
+    openExitJournal()?.action(action)
+  } catch (error) {
+    console.error('dsh desktop: quit was not attributed', action, error)
+  }
+}
 
 function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
   return resolveDesktopLocale(windowsLanguage ?? app.getLocale())
@@ -128,7 +166,12 @@ function reportFatal(error: unknown, source: CrashReportSource): void {
     void persistCrashReport(error, source)
     return
   }
-  void recovery.report(error, source).catch((failure: unknown) => { console.error(failure); app.exit(1) })
+  // app.exit hard-kills the process, so before-quit never runs; attribute the path first.
+  void recovery.report(error, source).catch((failure: unknown) => {
+    console.error(failure)
+    journalQuit('quit-source-recovery-failed')
+    app.exit(1)
+  })
 }
 
 protocol.registerSchemesAsPrivileged([{
@@ -315,10 +358,11 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
 }
 
 async function main(): Promise<void> {
+  const updateJournal = openExitJournal()
   const desktopSettings = readDesktopSettings(app.getPath('userData'))
   void pruneCrashReports(app.getPath('logs'))
-  const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
-  const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
+  // One journal per launch accumulates in the logs directory; an operator's qualification directory keeps everything.
+  if (process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR === undefined) void pruneUpdateJournals(app.getPath('logs'))
   const resources = runtimeResources()
   const paths = resolveDesktopPaths()
   const development = !app.isPackaged
@@ -1255,7 +1299,10 @@ async function main(): Promise<void> {
         // Nothing runs before the workspace opens. macOS keeps the Dock convention and drops the
         // unused main window so the next activation rebuilds the welcome; elsewhere the close quits.
         if (process.platform === 'darwin') mainWindow?.destroy()
-        else app.quit()
+        else {
+          journalQuit('quit-source-welcome-closed')
+          app.quit()
+        }
       })
       if (isQuitting() || recovery.active || enteredWorkspace) window.close()
       else mainWindow?.hide()
@@ -1303,13 +1350,16 @@ async function main(): Promise<void> {
     if (!hasVisibleWindows) focusPrimaryWindow()
   })
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit()
+    if (process.platform !== 'darwin') {
+      journalQuit('quit-source-window-all-closed')
+      app.quit()
+    }
   })
   if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { sessionEnding = true })
   const finishQuit = (): void => {
     quitting = true
     shuttingDown = true
-    updateJournal?.action('quit-requested')
+    journalQuit('quit-requested')
     quitConfirmation.dispose()
     backgroundNotice?.dispose()
     tray?.dispose()
@@ -1329,7 +1379,8 @@ async function main(): Promise<void> {
       shuttingDown = true
       quitConfirmation.dispose()
       backgroundNotice?.dispose()
-      updateJournal?.action('quit-requested')
+      journalQuit('quit-source-installer-handoff')
+      journalQuit('quit-requested')
       tray?.dispose()
       updateDialog.dispose()
       mandatoryUI?.dispose()
@@ -1339,13 +1390,22 @@ async function main(): Promise<void> {
     }
     if (quitting) return
     event.preventDefault()
-    if (skipQuitConfirmation || sessionEnding) { finishQuit(); return }
+    if (skipQuitConfirmation || sessionEnding) {
+      journalQuit(skipQuitConfirmation ? 'quit-source-confirmation-skipped' : 'quit-source-session-ending')
+      finishQuit(); return
+    }
     void quitConfirmation.confirm().then((approved) => {
       if (quitting || shellInstallerOwnsQuit) return
-      if (approved) { finishQuit(); return }
+      if (approved) { journalQuit('quit-confirmed'); finishQuit(); return }
+      // The process survives this quit, so the record is the only trace that one was attempted.
+      journalQuit('quit-declined')
       // A quit that started from closing the welcome window destroyed it; a cancelled quit needs it back.
       if (!enteredWorkspace && !recovery.active) void showWelcome().catch((error: unknown) => { reportFatal(error, 'main') })
-    }).catch((error: unknown) => { console.error(error); if (!quitting && !shellInstallerOwnsQuit) finishQuit() })
+    }).catch((error: unknown) => {
+      console.error(error)
+      journalQuit('quit-confirmation-failed')
+      if (!quitting && !shellInstallerOwnsQuit) finishQuit()
+    })
   })
 
   mainWindow = createMainWindow()
@@ -1366,7 +1426,7 @@ async function main(): Promise<void> {
     mandatoryPolicy = new DesktopMandatoryUpdatePolicy(policyConfig, {
       platform: process.platform as 'win32' | 'darwin', arch: process.arch as 'x64' | 'arm64',
       channel: updateChannel,
-      bundledDshVersion: app.isPackaged ? readDesktopRuntime(resources.dsh).release.version : app.getVersion(),
+      bundledDshVersion: app.isPackaged ? readDesktopRuntime(resources.dsh).release.dshVersion : app.getVersion(),
     }, (state) => {
       if (state.error !== 'authentication-required') policyAuthenticationQueued = false
       if (state.blocking) {
@@ -1401,7 +1461,8 @@ async function main(): Promise<void> {
   publishUpdate(updateState)
 }
 
-const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimaryWindow() })
+const ownsDesktopInstance = claimDesktopSingleInstance(app, () => { focusPrimaryWindow() },
+  () => { journalQuit('quit-source-single-instance-lost') })
 
 if (ownsDesktopInstance) void app.whenReady().then(main).catch(async (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error)
@@ -1412,6 +1473,8 @@ if (ownsDesktopInstance) void app.whenReady().then(main).catch(async (error: unk
   }
   reportFatal(error, 'main')
 }).catch((error: unknown) => {
+  // app.exit hard-kills the process, so before-quit never runs; attribute the path first.
   console.error(error)
+  journalQuit('quit-source-startup-failed')
   app.exit(1)
 })

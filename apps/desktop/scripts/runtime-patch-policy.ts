@@ -22,4 +22,9 @@ export const DESKTOP_RUNTIME_PATCHES: Readonly<Record<string, DesktopRuntimePatc
 export const DESKTOP_RUNTIME_DEPENDENCY_OVERRIDES: Readonly<Record<string, string>> = {
   // The provider declares ^1.1.0; its patch is qualified against 1.1.0.
   '@earendil-works/pi-ai@^1.1.0': '1.1.0',
+  // Mirrors the root `pnpm-workspace.yaml` override: this installation resolves its own
+  // lockfile, so it does not inherit repository overrides. Each sharp major ships a
+  // differently named `libvips-cpp-*.dll` under `@img/sharp-win32-x64`, and loading two
+  // of them in one process fails the second with `ERR_DLOPEN_FAILED`.
+  '@huggingface/transformers>sharp': '0.35.5',
 }

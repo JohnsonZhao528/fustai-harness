@@ -69,6 +69,8 @@ const standardReleaseMemberDirectory = new RegExp(
 )
 /** Installable application assembled by electron-builder rather than published to npm. */
 const desktopApplicationDirectory = 'apps/desktop'
+/** Desktop shell package whose version advances with Desktop releases, independently of the bundled dsh runtime. */
+const desktopShellPackageName = '@deepseek-ai/dsh-desktop'
 const localArtifactDirs = new Set(['node_modules'])
 const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
   '@deepseek-ai/dsh': ['lib/*.js', 'lib/types/*.d.ts'],
@@ -421,14 +423,16 @@ function isReleaseMemberDirectory(dir: string): boolean {
  * private dsh package on one shared version, written by `release:dsh` and
  * shared with the workspace root. This name test is that boundary: it covers
  * the family wherever the manifest lives, so apps/ members cannot drift with
- * only the release lane noticing.
+ * only the release lane noticing. The Desktop shell package is exempt because
+ * Desktop releases advance its version independently of the bundled dsh runtime.
  * @param manifest - the workspace package manifest.
  * @param expected - the version every dsh-family manifest must carry (the root's).
  * @returns one violation naming the manifest and the expected version, or
- * undefined when the manifest is compliant or not in the family.
+ * undefined when the manifest is compliant, exempt, or not in the family.
  */
 export function checkDshFamilyVersion(manifest: PackageManifest, expected: string | undefined): string | undefined {
   const name = manifest.name
+  if (name === desktopShellPackageName) return undefined
   if (name !== '@deepseek-ai/dsh' && name?.startsWith('@deepseek-ai/dsh-') !== true) return undefined
   if (manifest.version !== expected) {
     return `${name}: package.json version must match root version ${expected ?? '(missing)'}`

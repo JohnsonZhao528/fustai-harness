@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopPaths } from '../src/paths.ts'
 import { DesktopProjectManager } from '../src/project-manager.ts'
+import { readDesktopRuntime, writeDesktopRuntime } from '../src/runtime-tree.ts'
 import { readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
 import { runtimeFixture } from './runtime-fixture.ts'
 
@@ -213,6 +214,79 @@ describe('desktop external plugin profile', () => {
     expect(existsSync(manager.paths.profile)).toBe(true)
   })
 
+  it('refreshes a staged bundle whose bytes changed under an unchanged version', async () => {
+    const { manager } = setup()
+    const shipped = join(manager.runtime.dsh, 'node_modules', 'ds-harness-remote')
+    mkdirSync(join(shipped, 'dist'), { recursive: true })
+    writeFileSync(join(shipped, 'package.json'), JSON.stringify({ name: 'ds-harness-remote', version: '0.6.7' }))
+    writeFileSync(join(shipped, 'dist', 'index.js'), 'export default "gateway one"\n')
+    resealRuntime(manager)
+    await manager.applyRelease()
+    const stagedEntry = join(manager.paths.profile, 'vendor', 'ds-harness-remote', 'dist', 'index.js')
+    expect(readFileSync(stagedEntry, 'utf8')).toBe('export default "gateway one"\n')
+    const stagedManifest = join(manager.paths.profile, 'vendor', 'ds-harness-remote', 'package.json')
+    writeFileSync(join(shipped, 'dist', 'index.js'), 'export default "gateway two"\n')
+    resealRuntime(manager)
+    await manager.applyRelease()
+    expect(readFileSync(stagedEntry, 'utf8')).toBe('export default "gateway two"\n')
+    expect((JSON.parse(readFileSync(stagedManifest, 'utf8')) as { version: string }).version).toBe('0.6.7')
+  })
+
+  it('stages a shipped bundle outside node_modules and declares it so installs keep it', async () => {
+    const { manager } = setup()
+    const shipped = join(manager.runtime.dsh, 'node_modules', 'ds-harness-remote')
+    mkdirSync(join(shipped, 'dist'), { recursive: true })
+    writeFileSync(join(shipped, 'package.json'), JSON.stringify({ name: 'ds-harness-remote', version: '0.6.6' }))
+    writeFileSync(join(shipped, 'dist', 'index.js'), 'export default "gateway"\n')
+    const staged = join(manager.paths.profile, 'vendor', 'ds-harness-remote')
+    const mounted = join(manager.paths.profile, 'node_modules', 'ds-harness-remote')
+    await manager.applyRelease()
+    const read = () => JSON.parse(readFileSync(join(manager.paths.profile, 'package.json'), 'utf8')) as {
+      dependencies: Record<string, string>
+      dsh: { profile: { bundles: string[] } }
+    }
+    expect(read().dsh.profile.bundles.filter((name: string) => name === 'ds-harness-remote')).toEqual(['ds-harness-remote'])
+    expect(read().dependencies['ds-harness-remote']).toBe('link:./vendor/ds-harness-remote')
+    expect(readFileSync(join(mounted, 'dist', 'index.js'), 'utf8')).toContain('gateway')
+    // An install that parked the copy aside still resolves the staged package on the next launch.
+    rmSync(mounted, { recursive: true, force: true })
+    await manager.applyRelease()
+    expect(lstatSync(mounted).isSymbolicLink()).toBe(true)
+    expect(existsSync(join(mounted, 'dist', 'index.js'))).toBe(true)
+    expect(read().dependencies['ds-harness-remote']).toBe('link:./vendor/ds-harness-remote')
+    expect(read().dsh.profile.bundles.filter((name: string) => name === 'ds-harness-remote')).toEqual(['ds-harness-remote'])
+    // A release that ships a newer package refreshes the staged copy.
+    writeFileSync(join(shipped, 'package.json'), JSON.stringify({ name: 'ds-harness-remote', version: '0.6.7' }))
+    writeFileSync(join(shipped, 'dist', 'index.js'), 'export default "gateway 0.6.7"\n')
+    await manager.applyRelease()
+    expect(JSON.parse(readFileSync(join(staged, 'package.json'), 'utf8'))).toMatchObject({ version: '0.6.7' })
+    expect(readFileSync(join(mounted, 'dist', 'index.js'), 'utf8')).toContain('0.6.7')
+  })
+
+  it('stages a shipped bundle whose manifest carries a UTF-8 BOM', async () => {
+    const { manager } = setup()
+    const shipped = join(manager.runtime.dsh, 'node_modules', 'ds-harness-remote')
+    const staged = join(manager.paths.profile, 'vendor', 'ds-harness-remote')
+    const recordPath = join(manager.paths.profile, 'vendor', 'stage-record.json')
+    const recordedVersion = () => (JSON.parse(readFileSync(recordPath, 'utf8')) as Record<string, string>)['ds-harness-remote']
+    const writeManifest = (version: string): void => {
+      writeFileSync(join(shipped, 'package.json'), `\uFEFF${JSON.stringify({ name: 'ds-harness-remote', version })}\n`, 'utf8')
+    }
+    mkdirSync(join(shipped, 'dist'), { recursive: true })
+    writeManifest('0.6.6')
+    writeFileSync(join(shipped, 'dist', 'index.js'), 'export default "gateway 0.6.6"\n')
+    await expect(manager.applyRelease()).resolves.toBeUndefined()
+    expect(readFileSync(join(staged, 'dist', 'index.js'), 'utf8')).toBe('export default "gateway 0.6.6"\n')
+    expect(recordedVersion()).toBe('version:0.6.6')
+    // The staged copy keeps the BOM, so the next release is still identified by its parsed version.
+    writeManifest('0.6.7')
+    writeFileSync(join(shipped, 'dist', 'index.js'), 'export default "gateway 0.6.7"\n')
+    writeFileSync(join(staged, 'dist', 'index.js'), 'export default "superseded"\n')
+    await expect(manager.applyRelease()).resolves.toBeUndefined()
+    expect(readFileSync(join(staged, 'dist', 'index.js'), 'utf8')).toBe('export default "gateway 0.6.7"\n')
+    expect(recordedVersion()).toBe('version:0.6.7')
+  })
+
   it('keeps plugin files and patches through a compatible release and application relocation', async () => {
     const { root, manager } = setup()
     await manager.applyRelease()
@@ -331,3 +405,9 @@ describe('desktop link-backend projections', () => {
     expect(existsSync(join(target, 'package.json'))).toBe(true)
   })
 })
+
+/** Re-seal the runtime descriptor so its inventory covers packages written after the fixture ran. */
+function resealRuntime(manager: DesktopProjectManager): void {
+  const descriptor = readDesktopRuntime(manager.runtime.dsh)
+  writeDesktopRuntime(manager.runtime.dsh, descriptor.release, descriptor.sharedPackages.map(entry => entry.name))
+}

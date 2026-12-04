@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, delimiter, join } from 'node:path'
@@ -11,6 +12,20 @@ const execute = promisify(execFile)
 const launcher = fileURLToPath(new URL('../scripts/upload-with-credentials.ps1', import.meta.url))
 const roots: string[] = []
 const quote = (value: string): string => `'${value.replaceAll("'", "''")}'`
+
+/**
+ * Locate the PowerShell that will host the launcher on the prepared PATH.
+ * @param pathValue - PATH value the child process receives.
+ * @returns Absolute `pwsh.exe` when present, otherwise Windows PowerShell `powershell.exe`.
+ */
+function resolvePowerShell(pathValue: string | undefined): string {
+  for (const directory of (pathValue ?? '').split(delimiter)) {
+    if (directory === '') continue
+    const candidate = join(directory, 'pwsh.exe')
+    if (existsSync(candidate)) return candidate
+  }
+  return 'powershell.exe'
+}
 
 async function check(mode: 'valid' | 'plaintext' | 'blank' | 'missing' | 'upload' | 'upload-latest' | 'upload-failure', deployment = 'production') {
   const root = await mkdtemp(join(tmpdir(), 'desktop-credentials-'))
@@ -49,6 +64,8 @@ async function check(mode: 'valid' | 'plaintext' | 'blank' | 'missing' | 'upload
   `
   const script = `
     $ErrorActionPreference = 'Stop'
+    # Windows PowerShell writes module-autoload progress to stderr, which the parent captures as CLIXML.
+    $ProgressPreference = 'SilentlyContinue'
     ${setup}
     $env:DOWNLOAD_PROD_COS_SECRET_ID = 'parent-sentinel'
     $env:DOWNLOAD_TEST_COS_SECRET_KEY = 'unrelated-test-key'
@@ -67,7 +84,7 @@ async function check(mode: 'valid' | 'plaintext' | 'blank' | 'missing' | 'upload
   const pathKey = Object.keys(env).find(name => name.toLowerCase() === 'path') ?? 'PATH'
   env[pathKey] = `${dirname(process.execPath)}${delimiter}${env[pathKey] ?? ''}`
   try {
-    const result = await execute('pwsh', [
+    const result = await execute(resolvePowerShell(env[pathKey]), [
       '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64'),
     ], { env, timeout: 30_000 })
     return { code: 0, output: result.stdout + result.stderr }

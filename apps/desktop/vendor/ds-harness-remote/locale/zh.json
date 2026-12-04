@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "FustAI 手机连接",
-    "description": "让手机与这台电脑用同一个 FustAI 账号直接互联，在工作电脑上继续对话，会话与文件不出本机。",
+    "title": "DS Harness Remote",
+    "description": "基于 P2P 网络，使用端到端加密远程访问 DeepSeek Harness、CodeX、Claude Code、Pi 等工作区，支持Web和移动端。",
     "detail": "locale/README.zh.md"
   }
 }

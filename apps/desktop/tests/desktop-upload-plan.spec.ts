@@ -24,7 +24,6 @@ const { createBlockmap } = require('app-builder-lib/out/targets/differentialUpda
 }
 
 interface Fixture {
-  readonly repositoryRoot: string
   readonly appRoot: string
   readonly artifactsRoot: string
   readonly environment: NodeJS.ProcessEnv
@@ -46,7 +45,6 @@ async function fixture(
   const appRoot = join(repositoryRoot, 'apps', 'desktop')
   const artifactsRoot = join(appRoot, '.desktop-build', 'artifacts')
   await mkdir(artifactsRoot, { recursive: true })
-  await writeFile(join(repositoryRoot, 'package.json'), `${JSON.stringify({ version })}\n`)
   await writeFile(join(appRoot, 'package.json'), `${JSON.stringify({ version })}\n`)
 
   const [os, arch] = target.split('-') as ['mac' | 'win', 'arm64' | 'x64']
@@ -90,7 +88,6 @@ async function fixture(
     })}\n`)
   }
   return {
-    repositoryRoot,
     appRoot,
     artifactsRoot,
     environment: environment === 'test'
@@ -284,9 +281,8 @@ describe('desktop upload plan', () => {
     await expect(createDesktopUploadPlan('win-x64', paths)).rejects.toThrow(/missing or empty artifact.*\.exe\.blockmap/u)
   })
 
-  it('rejects a completed build from another dsh version or deployment', async () => {
+  it('rejects a completed build from another desktop version or deployment', async () => {
     const paths = await fixture('mac-x64')
-    await writeFile(join(paths.repositoryRoot, 'package.json'), '{"version":"1.2.4"}\n')
     await writeFile(join(paths.appRoot, 'package.json'), '{"version":"1.2.4"}\n')
     await expect(createDesktopUploadPlan('mac-x64', paths)).rejects.toThrow(/completion record.*1\.2\.4/u)
 
@@ -304,7 +300,6 @@ describe('desktop upload plan', () => {
 
   it('validates retained builds against their original product version after the checkout advances', async () => {
     const paths = await fixture('mac-arm64', '1.2.3')
-    await writeFile(join(paths.repositoryRoot, 'package.json'), '{"version":"2.0.0"}\n')
     await writeFile(join(paths.appRoot, 'package.json'), '{"version":"2.0.0"}\n')
     await expect(createDesktopUploadPlan('mac-arm64', paths)).rejects.toThrow(/completion record/u)
     const plan = await createDesktopUploadPlan('mac-arm64', { ...paths, packagedProductVersion: '1.2.3' })

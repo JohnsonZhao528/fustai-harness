@@ -277,6 +277,13 @@ describe('dsh family version coherence', () => {
     )).toBeUndefined()
   })
 
+  it('leaves the Desktop shell on its own Desktop release version', () => {
+    expect(checkDshFamilyVersion(
+      { name: '@deepseek-ai/dsh-desktop', version: '0.3.2' },
+      '0.2.8',
+    )).toBeUndefined()
+  })
+
   it('leaves other sequences to their own version lines', () => {
     expect(checkDshFamilyVersion({ name: '@deepseek-ai/cordis', version: '4.0.1' }, '0.1.2-rc.1')).toBeUndefined()
     expect(checkDshFamilyVersion(

@@ -34,6 +34,29 @@ export const WORKSPACE_FILE_FAILURE_REASONS = [
     'io',
 ];
 const workspaceFileFailureReasons = new Set(WORKSPACE_FILE_FAILURE_REASONS);
+/**
+ * Identifies which containment check produced a `WORKSPACE_PATH_DENIED`, so a
+ * denial is diagnosable without putting a path on the wire. One value per
+ * rejection site; `reason` groups them for clients.
+ */
+export const WORKSPACE_PATH_DENIAL_RULES = [
+    'base-file-type',
+    'base-file-absolute',
+    'base-file-dot-dot',
+    'path-dot-dot',
+    'volume-mismatch',
+    'lexical-escape',
+    'root-symlink-or-file',
+    'ancestor-escape',
+    'ancestor-symlink',
+    'ancestor-not-directory',
+    'target-symlink',
+    'canonical-escape',
+    'target-not-file',
+    'dispatch-escape',
+    'not-found',
+    'stat-failed',
+];
 export function workspaceFileFailureReason(error) {
     if (typeof error !== 'object' || error === null || !('details' in error))
         return undefined;
@@ -45,8 +68,8 @@ export function workspaceFileFailureReason(error) {
         ? reason
         : undefined;
 }
-export function workspaceFileFailure(code, message, reason) {
-    return new RpcError(code, message, { reason });
+export function workspaceFileFailure(code, message, reason, rule) {
+    return new RpcError(code, message, rule === undefined ? { reason } : { reason, rule });
 }
 const SAFE_STARTUP_CODES = new Set([
     'IDENTITY_INVALID',

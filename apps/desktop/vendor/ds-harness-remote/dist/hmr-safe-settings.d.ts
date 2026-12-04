@@ -11,9 +11,9 @@
  * Keep this structural so older Hosts without HMR continue to use the pump.
  */
 export interface HmrContextLike {
-  executing?: {
-    exit?<T>(callback: () => T): T
-  }
+    executing?: {
+        exit?<T>(callback: () => T): T;
+    };
 }
-export declare function runHmrSafe<T>(run: () => Promise<T>, hmr?: HmrContextLike): Promise<T>
+export declare function runHmrSafe<T>(run: () => Promise<T>, hmr?: HmrContextLike): Promise<T>;
 //# sourceMappingURL=hmr-safe-settings.d.ts.map

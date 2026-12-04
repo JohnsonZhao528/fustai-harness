@@ -36,16 +36,14 @@ Run local commands from the repository root after installing locked dependencies
 
 ## Release versions
 
-Before each Desktop packaging run, first confirm the complete version string with the current user. Check the selected deployment, dsh base version, retained release records, and published objects, then propose the exact version for approval. Do not start packaging until the user confirms that version; the deployment setting alone does not authorize a version choice.
+Before each Desktop packaging run, first confirm the complete version string with the current user. Check the selected deployment, retained release records, and published objects, then propose the exact version for approval. Do not start packaging until the user confirms that version; the deployment setting alone does not authorize a version choice.
 
-Record the current dsh version as the base. A production Desktop release uses that exact version, including any `alpha`, `beta`, or `rc` identifiers. A test release preserves the complete prerelease base and appends `.YYYYMMDD.index`; a stable base uses `-test.YYYYMMDD.index` instead.
+Desktop versions and the bundled dsh runtime version advance independently. The dsh base is recorded by the workspace manifests (and as `dshVersion` in the packaged runtime descriptor) and stays fixed across Desktop releases; change it only when the bundled upstream base is deliberately replaced. A Desktop release chooses only its own product version: a production release publishes that version exactly, a test release appends `.YYYYMMDD.index`, and a stable base uses `-test.YYYYMMDD.index`.
 
-| dsh base | Production Desktop | Test Desktop example |
+| Product base | Production Desktop | Test Desktop example |
 |---|---|---|
-| `0.1.6-alpha.1` | `0.1.6-alpha.1` | `0.1.6-alpha.1.20260916.1` |
-| `0.1.6-beta.2` | `0.1.6-beta.2` | `0.1.6-beta.2.20260916.1` |
-| `0.1.6-rc.3` | `0.1.6-rc.3` | `0.1.6-rc.3.20260916.1` |
-| `0.1.6` | `0.1.6` | `0.1.6-test.20260916.1` |
+| `0.3.2` | `0.3.2` | `0.3.2-test.20260916.1` |
+| `0.4.0-alpha.1` | `0.4.0-alpha.1` | `0.4.0-alpha.1.20260916.1` |
 
 Use the actual creation date in Asia/Shanghai. For each base and date, start the index at 1 and increment after checking retained release records and published objects; never reuse a published version. Test distribution does not publish the corresponding unsuffixed base.
 

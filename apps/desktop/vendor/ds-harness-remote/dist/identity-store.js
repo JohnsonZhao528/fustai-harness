@@ -764,14 +764,23 @@ const LOCK_FILE_NAME = 'device.lock';
 const LOCK_TIMEOUT_MS = 15_000;
 const LOCK_RETRY_INITIAL_MS = 20;
 const LOCK_RETRY_MAX_MS = 200;
+/**
+ * Renewal cadence and the abandonment window. A holder restamps its lock every {@link LOCK_RENEW_MS}
+ * while it is inside the critical section, so a contender that finds an unmoved stamp has positive
+ * evidence that no healthy holder remains. That differs from the retired rule that judged a lock by its
+ * modification time: a healthy holder never rewrites its lock, so age proved nothing about it. The window
+ * allows ten missed renewals, beyond any pause that still expects to finish its work, and stays shorter
+ * than {@link LOCK_TIMEOUT_MS} so a genuinely abandoned lock is reclaimed within one wait.
+ */
+const LOCK_RENEW_MS = 1_000;
+const LOCK_STALE_MS = 10_000;
 async function withIdentityLock(directory, operation) {
     const lockPath = join(directory, LOCK_FILE_NAME);
     const deadline = Date.now() + LOCK_TIMEOUT_MS;
     let delay = LOCK_RETRY_INITIAL_MS;
     for (;;) {
         try {
-            await writeFile(lockPath, `${process.pid}
-`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+            await writeFile(lockPath, lockRecord(process.pid, Date.now()), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
             break;
         }
         catch (error) {
@@ -781,17 +790,85 @@ async function withIdentityLock(directory, operation) {
                 continue;
         }
         if (Date.now() >= deadline) {
+            reportUnreclaimableLock(lockPath);
             throw new IdentityInvalidError('device identity is locked by another process; stop other DSH instances and retry', 'IDENTITY_LOCKED');
         }
         await new Promise(resolve => setTimeout(resolve, delay));
         delay = Math.min(delay * 2, LOCK_RETRY_MAX_MS);
     }
+    const renewal = startLockRenewal(lockPath);
     try {
         return await operation();
     }
     finally {
+        await renewal.stop();
         await rm(lockPath, { force: true });
     }
+}
+/** Lock contents naming the holder and the moment it last proved itself live. */
+function lockRecord(pid, renewedAt) {
+    return `${pid} ${renewedAt}\n`;
+}
+/**
+ * The holder and last renewal a lock record states. A record written before renewal existed carries only
+ * a pid, and its absent stamp leaves the verdict to the pid probe alone.
+ * @param record Lock contents.
+ */
+function parseLockRecord(record) {
+    const match = /^(\d+)(?: (\d+))?\n$/.exec(record);
+    if (match === null)
+        return undefined;
+    const pid = Number(match[1]);
+    // PID 0 addresses the caller's process group, and the probe accepts only positive int32 PIDs.
+    if (pid === 0 || pid > 2147483647)
+        return undefined;
+    return match[2] === undefined ? { pid } : { pid, renewedAt: Number(match[2]) };
+}
+/**
+ * Keep `lockPath` stamped for as long as its holder runs.
+ * @param lockPath Lock this process created and owns.
+ */
+function startLockRenewal(lockPath) {
+    let pending = Promise.resolve();
+    let timer;
+    const renew = () => {
+        pending = pending.then(async () => {
+            const holder = parseLockRecord((await readLockRecord(lockPath)) ?? '');
+            // A lock that vanished or names another pid was reclaimed during a pause in this holder. Writing
+            // either way would steal the successor's claim, so this holder stops vouching for it.
+            if (holder?.pid !== process.pid) {
+                if (timer !== undefined)
+                    clearInterval(timer);
+                timer = undefined;
+                return;
+            }
+            await writeFile(lockPath, lockRecord(process.pid, Date.now()), { encoding: 'utf8', mode: 0o600 })
+                .catch(() => undefined);
+        });
+    };
+    timer = setInterval(renew, LOCK_RENEW_MS);
+    timer.unref();
+    return {
+        stop: async () => {
+            if (timer !== undefined)
+                clearInterval(timer);
+            timer = undefined;
+            await pending;
+        },
+    };
+}
+/**
+ * Record in the log which lock survived the wait and what its record claims, because the caller-visible
+ * copy cannot name a path and an operator needs the holder to act on it.
+ * @param lockPath Lock this process gave up on.
+ */
+function reportUnreclaimableLock(lockPath) {
+    void readLockRecord(lockPath).then(record => {
+        const holder = record === undefined ? undefined : parseLockRecord(record);
+        console.warn(holder === undefined
+            ? `ds-harness-remote: device identity stayed locked; ${lockPath} does not name a usable holder. Remove it once no Harness instance is running.`
+            : `ds-harness-remote: device identity stayed locked; ${lockPath} names process ${holder.pid}${holder.renewedAt === undefined ? '' : `, last renewed ${Math.round((Date.now() - holder.renewedAt) / 1000)}s ago`}. Stop that process or remove the lock once no Harness instance is running.`);
+    }, () => undefined);
 }
 /** Whether an exclusive create failed because the lock already exists. */
 async function isLockContention(error, lockPath) {
@@ -823,21 +900,24 @@ async function takeOverLockOfExitedOwner(lockPath, depth = 0, reclaimed) {
         return false;
     if (!(await acquireTakeoverClaim(claimPath, depth, reclaimed)))
         return false;
+    const renewal = startLockRenewal(claimPath);
     try {
         if (await readLockRecord(lockPath) !== record || !ownerExited(record))
             return false;
         await rm(lockPath, { force: true });
         reclaimed?.add(lockPath);
+        reportTakeover(lockPath, record);
         return true;
     }
     finally {
+        await renewal.stop();
         await rm(claimPath, { force: true }).catch(() => undefined);
     }
 }
 async function acquireTakeoverClaim(claimPath, depth, reclaimed) {
     for (let attempt = 0; attempt < 2; attempt++) {
         try {
-            await writeFile(claimPath, `${process.pid}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+            await writeFile(claimPath, lockRecord(process.pid, Date.now()), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
             return true;
         }
         catch (error) {
@@ -858,13 +938,22 @@ async function readLockRecord(lockPath) {
         return undefined;
     }
 }
-/** Whether the owner a `<pid>\n` record names is proven gone. */
+/**
+ * Whether the owner a lock record names is proven gone: its pid is absent, or the process is live while the
+ * stamp it wrote has stopped advancing. A live pid alone no longer settles the question, because a reboot or
+ * a recycled pid keeps an exited holder looking alive to `process.kill(pid, 0)` forever. A record without a
+ * stamp predates renewal and is judged by its pid alone.
+ */
 function ownerExited(record) {
-    if (!/^\d+\n$/.test(record))
+    const owner = parseLockRecord(record);
+    if (owner === undefined || owner.pid === process.pid)
         return false;
-    const pid = Number(record.trim());
-    if (pid === 0 || pid > 2147483647)
-        return false;
+    if (processAbsent(owner.pid))
+        return true;
+    return owner.renewedAt !== undefined && Date.now() - owner.renewedAt >= LOCK_STALE_MS;
+}
+/** Whether a signal probe finds no such process; a probe failure other than ESRCH keeps the owner. */
+function processAbsent(pid) {
     if (pid === process.pid)
         return false;
     try {
@@ -874,6 +963,18 @@ function ownerExited(record) {
     catch (error) {
         return isNodeError(error) && error.code === 'ESRCH';
     }
+}
+/**
+ * Record which lock a contender removed and the evidence for it, so a takeover is never silent about a
+ * holder that looks alive.
+ */
+function reportTakeover(lockPath, record) {
+    const owner = parseLockRecord(record);
+    if (owner === undefined)
+        return;
+    console.warn(owner.renewedAt === undefined || processAbsent(owner.pid)
+        ? `ds-harness-remote: removed the stale identity lock ${lockPath}; process ${owner.pid} no longer exists.`
+        : `ds-harness-remote: removed the stale identity lock ${lockPath}; process ${owner.pid} is live but stopped renewing it ${Math.round((Date.now() - owner.renewedAt) / 1000)}s ago, so it is not that holder.`);
 }
 function isScopedClientDirectory(directory) {
     return /[\\/]servers[\\/][a-f0-9]{24}[\\/]client$/.test(directory);

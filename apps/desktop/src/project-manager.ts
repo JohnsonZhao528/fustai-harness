@@ -1,5 +1,6 @@
 /** Desktop profile initialization and native recovery. */
 
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   fsyncSync,
@@ -12,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   rmdirSync,
+  symlinkSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -25,7 +27,7 @@ import {
 } from './core-package-set.ts'
 import type { DesktopPaths } from './paths.ts'
 import type { DesktopRelease } from './release.ts'
-import { readDesktopRuntime } from './runtime-tree.ts'
+import { readDesktopRuntime, type DesktopRuntimeFile } from './runtime-tree.ts'
 import {
   initProfile, PROFILE_TEMPLATES, readProfileManifest, removeLinkProjections, sanitizeProfile, writeProfileBundles,
   type ProfileTemplate,
@@ -41,6 +43,10 @@ const MOBILE_BUNDLE = 'ds-harness-remote'
 export const MOBILE_VENDOR_DIR = 'vendor/ds-harness-remote'
 /** Bundles shipped by earlier releases; {@link MOBILE_BUNDLE} replaces both. */
 const LEGACY_MOBILE_BUNDLES = ['dsh-plugin-mobile-gateway', 'dsh-mobile']
+/** Profile-relative directory holding shipped bundle packages, outside pnpm's pruning. */
+const BUNDLED_STAGING_DIR = 'vendor'
+/** Profile-relative record of the bundle bytes each profile already holds. */
+const BUNDLED_STAGE_RECORD = 'stage-record.json'
 const DESKTOP_BUNDLES = [...WEB_PROFILE.bundles, MOBILE_BUNDLE]
 /** Shipped bundles copied into the profile because the loader resolves them from disk, not from `app.asar`. */
 const BUNDLED_PLUGIN_PACKAGES = [MOBILE_BUNDLE]
@@ -97,10 +103,10 @@ export class DesktopProjectManager {
   async applyRelease(): Promise<void> {
     await this.withLock(() => {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
-      readDesktopRuntime(this.runtime.dsh)
+      const runtime = readDesktopRuntime(this.runtime.dsh)
       migrateProfileSettings(this.paths.profile)
-      materializeBundledPlugins(this.runtime.dsh, this.paths.profile)
-      createPluginProfile(this.paths.profile)
+      const staged = stageBundledPlugins(this.runtime.dsh, runtime.files, this.paths.profile)
+      createPluginProfile(this.paths.profile, staged)
       removeLinkProjections(this.paths.profile)
     })
   }
@@ -148,7 +154,7 @@ export class DesktopProjectManager {
 /** Create build-only project metadata for materializing the signed runtime. */
 export function createRuntimeProjectMetadata(projectDir: string, release: DesktopRelease): void {
   mkdirSync(projectDir, { recursive: true, mode: 0o700 })
-  const packageSet = verifyDesktopCorePackageSet(projectDir, release.version)
+  const packageSet = verifyDesktopCorePackageSet(projectDir, release.dshVersion)
   const manifest = {
     name: PROJECT_NAME,
     private: true,
@@ -170,7 +176,7 @@ export function createRuntimeProjectMetadata(projectDir: string, release: Deskto
 /**
  * Create metadata for the unpackaged development project that links the current workspace.
  * @param projectDir - Disposable development profile directory.
- * @param release - Release identity shared by the linked CLI package and Electron shell.
+ * @param release - Desktop release identity; linked dsh packages use its independent `dshVersion`.
  */
 export function createDevelopmentProjectMetadata(projectDir: string, release: DesktopRelease): void {
   mkdirSync(projectDir, { recursive: true, mode: 0o700 })
@@ -179,8 +185,8 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
     private: true,
     version: '0.0.0',
     dependencies: {
-      [DSH_PACKAGE]: release.version,
-      [DESKTOP_HOST_PACKAGE]: release.version,
+      [DSH_PACKAGE]: release.dshVersion,
+      [DESKTOP_HOST_PACKAGE]: release.dshVersion,
     },
     dsh: { profile: { bundles: [...DESKTOP_BUNDLES] } },
   }
@@ -189,48 +195,143 @@ export function createDevelopmentProjectMetadata(projectDir: string, release: De
 }
 
 /**
- * Activate the shipped mobile bundle in a profile created by an earlier release, and retire the bundles it replaces.
+ * Activate the shipped bundles in a profile created by an earlier release, and retire the bundles they replace.
  * The retired packages' `file:` dependencies are dropped because their vendored directories no longer ship.
+ * A staged bundle the manifest does not declare gains a `link:` dependency: pnpm prunes a `node_modules` entry
+ * it has no declaration for, which would leave the bundle selected but its package unreadable.
  * @param projectDir - Desktop profile directory holding the profile manifest.
+ * @param staged - Bundle names {@link stageBundledPlugins} staged inside this profile.
  */
-function enableDesktopBundles(projectDir: string): void {
+function enableDesktopBundles(projectDir: string, staged: readonly string[]): void {
   const manifest = readProfileManifest('dsh', projectDir)
   const bundles = manifest.dsh?.profile?.bundles ?? []
   const dependencies = manifest.dependencies ?? {}
   const retired = LEGACY_MOBILE_BUNDLES.some(name => bundles.includes(name) || dependencies[name] !== undefined)
-  if (!retired && (bundles.includes(MOBILE_BUNDLE) || dependencies[MOBILE_BUNDLE] !== undefined)) return
   const next = bundles.filter(bundle => !LEGACY_MOBILE_BUNDLES.includes(bundle))
   if (!next.includes(MOBILE_BUNDLE)) next.push(MOBILE_BUNDLE)
-  const kept = manifest.dependencies === undefined
-    ? undefined
-    : Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => !LEGACY_MOBILE_BUNDLES.includes(name)))
-  writeProfileBundles(projectDir, kept === undefined ? manifest : { ...manifest, dependencies: kept }, next)
+  const kept = Object.fromEntries(Object.entries(dependencies).filter(([name]) => !LEGACY_MOBILE_BUNDLES.includes(name)))
+  const declared = staged.filter(name => next.includes(name) && kept[name] === undefined)
+  if (!retired && declared.length === 0 && next.length === bundles.length) return
+  for (const name of declared) kept[name] = `link:./${BUNDLED_STAGING_DIR}/${name}`
+  writeProfileBundles(projectDir, manifest.dependencies === undefined && declared.length === 0
+    ? manifest
+    : { ...manifest, dependencies: kept }, next)
 }
 
 /**
- * Place shipped bundle packages in the profile's `node_modules`.
- * The loader resolves bundle entries with Node's module lookup from the profile directory, so a package that
- * exists only inside `app.asar` never mounts; copying keeps the shipped gateway loadable without a package install.
- * @param runtimeDsh - directory of the shipped `dsh` runtime tree.
- * @param projectDir - Desktop profile directory.
+ * Identify the shipped bytes of one bundle package so a release can detect replaced content without an
+ * in-bundle version edit.
+ * @param runtimeFiles - Sealed inventory of the shipped `dsh` runtime tree, sorted by path.
+ * @param name - Bundle package name.
+ * @param sourceManifest - Path to the shipped package manifest.
+ * @returns A digest over the bundle's recorded file digests and executable flags, its declared version when the
+ * inventory does not cover it, or undefined when neither identifies the package.
  */
-function materializeBundledPlugins(runtimeDsh: string, projectDir: string): void {
+function bundleFingerprint(runtimeFiles: readonly DesktopRuntimeFile[], name: string, sourceManifest: string): string | undefined {
+  const prefix = `node_modules/${name}/`
+  const entries = runtimeFiles.filter(file => file.path.startsWith(prefix))
+  if (entries.length === 0) {
+    const version = packageVersion(sourceManifest)
+    return version === undefined ? undefined : `version:${version}`
+  }
+  const hash = createHash('sha256')
+  for (const file of entries) hash.update(`${file.path}|${file.sha256}|${file.executable ? 'x' : '-'};`)
+  return hash.digest('hex')
+}
+
+/**
+ * Read the bundle bytes the profile currently holds.
+ * @param path - Profile stage record, absent on the first launch and in a profile staged by an earlier release.
+ * @returns Recorded fingerprints keyed by bundle name.
+ */
+function readStageRecord(path: string): Record<string, string> {
+  if (!existsSync(path)) return {}
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('desktop project: bundled plugin stage record is not an object')
+  }
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+}
+
+/**
+ * Stage each shipped bundle package inside the profile and link it into `node_modules`.
+ * The Host is plain Node, so a package that exists only inside `app.asar` never mounts, and a package copied
+ * straight into `node_modules` is pruned by the next install. Staging beside the profile plus the dependency
+ * {@link enableDesktopBundles} writes keeps the shipped gateway loadable across releases and installs.
+ * A staged copy is replaced whenever the shipped bytes change, keyed on the descriptor's recorded digests, so a
+ * Desktop release that republishes a bundle refreshes every profile without editing a version inside that bundle.
+ * @param runtimeDsh - directory of the shipped `dsh` runtime tree.
+ * @param runtimeFiles - Sealed inventory of that tree; its recorded digests detect replaced bundle bytes.
+ * @param projectDir - Desktop profile directory.
+ * @returns the bundle names staged for this release.
+ */
+function stageBundledPlugins(runtimeDsh: string, runtimeFiles: readonly DesktopRuntimeFile[], projectDir: string): string[] {
+  const staged: string[] = []
+  const recordPath = join(projectDir, BUNDLED_STAGING_DIR, BUNDLED_STAGE_RECORD)
+  const recorded = readStageRecord(recordPath)
+  const next: Record<string, string> = {}
   for (const name of BUNDLED_PLUGIN_PACKAGES) {
     const source = join(runtimeDsh, 'node_modules', name)
     const sourceManifest = join(source, 'package.json')
+    // A missing source is a packaging gap; skip rather than brick the profile.
     if (!existsSync(sourceManifest)) continue
-    const target = join(projectDir, 'node_modules', name)
-    if (packageVersion(join(target, 'package.json')) === packageVersion(sourceManifest)) continue
-    mkdirSync(join(projectDir, 'node_modules'), { recursive: true, mode: 0o700 })
-    removeEntry(target)
-    copyTree(source, target)
+    const directory = join(projectDir, BUNDLED_STAGING_DIR, name)
+    const stagedManifest = join(directory, 'package.json')
+    const fingerprint = bundleFingerprint(runtimeFiles, name, sourceManifest)
+    if (fingerprint !== undefined) next[name] = fingerprint
+    // A deleted staging directory is not proven by the record alone, so it is re-staged.
+    if (fingerprint === undefined
+      ? packageVersion(stagedManifest) !== packageVersion(sourceManifest)
+      : recorded[name] !== fingerprint || !existsSync(stagedManifest)) {
+      removeEntry(directory)
+      copyTree(source, directory)
+    }
+    const mounted = join(projectDir, 'node_modules', name)
+    if (!linksTo(mounted, directory)) {
+      mkdirSync(join(projectDir, 'node_modules'), { recursive: true, mode: 0o700 })
+      removeEntry(mounted)
+      symlinkSync(directory, mounted, process.platform === 'win32' ? 'junction' : 'dir')
+    }
+    staged.push(name)
+  }
+  if (Object.keys(next).length > 0) {
+    mkdirSync(join(projectDir, BUNDLED_STAGING_DIR), { recursive: true, mode: 0o700 })
+    writeJson(recordPath, next)
+  }
+  return staged
+}
+
+/**
+ * @param mounted - `node_modules` entry to inspect.
+ * @param directory - staging directory the entry must resolve to.
+ * @returns whether the entry already links to the staged directory.
+ */
+function linksTo(mounted: string, directory: string): boolean {
+  if (lstatSync(mounted, { throwIfNoEntry: false })?.isSymbolicLink() !== true) return false
+  try {
+    return realpathSync(mounted) === realpathSync(directory)
+  } catch {
+    return false
   }
 }
 
 function packageVersion(manifestPath: string): string | undefined {
   if (!existsSync(manifestPath)) return undefined
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { version?: unknown }
+  const manifest = parseVendoredManifest(manifestPath)
   return typeof manifest.version === 'string' ? manifest.version : undefined
+}
+
+/**
+ * Read a manifest that ships as source text, tolerating the UTF-8 BOM an editor or script can prepend.
+ * `readFileSync` keeps the BOM as U+FEFF and `JSON.parse` rejects it, which would stop {@link stageBundledPlugins}
+ * from reading the bundle's identity and prevent the Desktop from starting. {@link verifyVendoredBundle} rejects
+ * the same files during packaging.
+ * @param path - Absolute manifest path.
+ * @returns Parsed manifest.
+ */
+function parseVendoredManifest(path: string): { version?: unknown } {
+  const text = readFileSync(path, 'utf8')
+  return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) as { version?: unknown }
 }
 
 function removeEntry(path: string): void {
@@ -251,8 +352,12 @@ function copyTree(source: string, target: string): void {
   }
 }
 
-/** Create the first external plugin profile without running a package manager. */
-export function createPluginProfile(projectDir: string): void {
+/**
+ * Create the first external plugin profile without running a package manager.
+ * @param projectDir - Desktop profile directory.
+ * @param staged - Bundle names already staged inside the profile by {@link stageBundledPlugins}.
+ */
+export function createPluginProfile(projectDir: string, staged: readonly string[] = []): void {
   initProfile(projectDir, DESKTOP_BUNDLES)
-  enableDesktopBundles(projectDir)
+  enableDesktopBundles(projectDir, staged)
 }
