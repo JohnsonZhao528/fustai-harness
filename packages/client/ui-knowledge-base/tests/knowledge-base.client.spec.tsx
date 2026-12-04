@@ -410,13 +410,14 @@ describe('knowledge base notices', () => {
         action: 'organized',
         organized: {
           scanned: 5, imported: 2, entriesCreated: 3, skipped: [], deferred: 1,
+          conversationsChecked: 5, conversationsHandled: 7,
           reclassified: 1, consolidated: 2, categorized: 3,
           tagsNormalized: 1, duplicatesRemoved: 2, degraded: 4, redacted: 0, organizedAt: 1,
         },
       },
     })
     expect(screen.getByText(interpolate(en['notice.organized'], {
-      scanned: 5, imported: 2, entriesCreated: 3, deferred: 1, reclassified: 1, consolidated: 2,
+      scanned: 3, checked: 5, handled: 7, imported: 2, entriesCreated: 3, deferred: 1, reclassified: 1, consolidated: 2,
       categorized: 3, tagsNormalized: 1, duplicatesRemoved: 2, degraded: 4,
     }))).toBeTruthy()
   })
@@ -448,6 +449,7 @@ describe('knowledge base notices', () => {
         action: 'organized',
         organized: {
           scanned: 5, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, consolidated: 0, categorized: 0,
+          conversationsChecked: 0, conversationsHandled: 0,
           tagsNormalized: 0, duplicatesRemoved: 0, degraded: 0, redacted: 0, organizedAt: 1,
           skipped: [
             { sessionId: 's1', title: 'Old chat', code: 'failed-too-often', reason: 'capture failed 3 times' },
@@ -475,6 +477,7 @@ describe('knowledge base notices', () => {
         action: 'organized',
         organized: {
           scanned: 1, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, consolidated: 0, categorized: 0,
+          conversationsChecked: 0, conversationsHandled: 0,
           tagsNormalized: 0, duplicatesRemoved: 0, degraded: 0, redacted: 0, organizedAt: 1,
           skipped: [{
             sessionId: 's1', title: '', code: 'failed-too-often', reason: 'capture failed 3 times',
@@ -497,6 +500,7 @@ describe('knowledge base notices', () => {
         action: 'organized',
         organized: {
           scanned: 5, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, consolidated: 0, categorized: 0,
+          conversationsChecked: 0, conversationsHandled: 0,
           tagsNormalized: 0, duplicatesRemoved: 0, degraded: 0, redacted: 0, organizedAt: 1,
           skipped: [{
             sessionId: 's1', title: 'Old chat', code: 'failed-too-often', reason: 'capture failed 3 times',
@@ -523,6 +527,7 @@ describe('knowledge base notices', () => {
         action: 'organized',
         organized: {
           scanned: 1, imported: 0, entriesCreated: 0, deferred: 0, reclassified: 0, consolidated: 0, categorized: 0,
+          conversationsChecked: 0, conversationsHandled: 0,
           tagsNormalized: 0, duplicatesRemoved: 0, degraded: 0, redacted: 0, organizedAt: 1,
           skipped: [{
             sessionId: 's1', title: 'Old chat', code: 'failed-too-often', reason: 'capture failed 3 times',

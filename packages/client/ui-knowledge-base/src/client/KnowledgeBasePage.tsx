@@ -515,7 +515,9 @@ function Notice({ notice, busy, onDismiss, onCapture, t }: {
     ? notice.text
     : notice.action === 'organized'
       ? t('notice.organized', {
-        scanned: notice.organized.scanned,
+        scanned: notice.organized.scanned - notice.organized.duplicatesRemoved,
+        checked: notice.organized.conversationsChecked,
+        handled: notice.organized.conversationsHandled,
         imported: notice.organized.imported,
         entriesCreated: notice.organized.entriesCreated,
         reclassified: notice.organized.reclassified,

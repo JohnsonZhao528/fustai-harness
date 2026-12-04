@@ -789,9 +789,12 @@ describe('organize and reclassify', () => {
     const result = await service.organize()
     // A handled conversation is not read again, so the pass spends no capture call.
     expect(readSessionCalls).toEqual(['s1'])
-    expect(result).toMatchObject({ imported: 0, entriesCreated: 0 })
+    expect(result).toMatchObject({
+      imported: 0, entriesCreated: 0, conversationsChecked: 0, conversationsHandled: 1,
+    })
     expect(modelCalls).toHaveLength(1)
   })
+
 
   it('reclassifies legacy entries through the organize model', async () => {
     const { service, modelCalls } = await harness({

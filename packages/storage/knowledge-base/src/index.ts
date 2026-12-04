@@ -950,6 +950,8 @@ export class KnowledgeBaseService extends TypertRemoteService {
     }
     return {
       ...organized,
+      conversationsChecked: capture.conversationsChecked,
+      conversationsHandled: capture.conversationsHandled,
       imported: capture.captured,
       entriesCreated: capture.created,
       skipped: capture.skipped,
@@ -1064,6 +1066,8 @@ export class KnowledgeBaseService extends TypertRemoteService {
       deferred: 0,
       failed: 0,
       capturedAt: Date.now(),
+      conversationsChecked: 0,
+      conversationsHandled: 0,
     }
     if (settings === undefined || query === undefined) return result
     if (this.capturing) return result
@@ -1077,13 +1081,16 @@ export class KnowledgeBaseService extends TypertRemoteService {
       // already handled: reading a transcript is the expensive part, and an
       // unchanged conversation would only confirm the digest it stored. A failed
       // or suppressed conversation is still revisited.
-      const pending = targets.skipHandled === true
+      const eligible = targets.skipHandled === true
         ? records.filter((record) => {
           const previous = captures.get(record.header.id)
           return previous === undefined || previous.suppressed || previous.lastError !== ''
         })
         : records
-      result.unchanged += records.length - pending.length
+      result.conversationsHandled = records.length - eligible.length
+      result.unchanged += result.conversationsHandled
+      const pending = eligible.slice(0, MAX_SCANNED_SESSIONS)
+      result.conversationsChecked = pending.length
       if (pending.length === 0) return result
       const titles = await this.readSessionTitles(query, pending)
       let spent = 0
@@ -1691,7 +1698,7 @@ export class KnowledgeBaseService extends TypertRemoteService {
     Omit<
       KnowledgeBaseOrganizeResult,
       | 'imported' | 'entriesCreated' | 'skipped' | 'deferred' | 'degraded' | 'redacted' | 'reclassified'
-      | 'consolidated'
+      | 'consolidated' | 'conversationsChecked' | 'conversationsHandled'
     >
   > {
     const table = domain.table('entries')

@@ -30,6 +30,7 @@ const SNAPSHOT: KnowledgeBaseSnapshot = {
 
 const ORGANIZED: KnowledgeBaseOrganizeResult = {
   scanned: 0, imported: 0, entriesCreated: 0, skipped: [], deferred: 0,
+  conversationsChecked: 0, conversationsHandled: 0,
   categorized: 0, tagsNormalized: 0,
   duplicatesRemoved: 0, reclassified: 0, consolidated: 0, degraded: 0, redacted: 0, organizedAt: 1,
 }

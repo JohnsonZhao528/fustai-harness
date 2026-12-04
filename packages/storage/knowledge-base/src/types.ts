@@ -200,6 +200,10 @@ export interface KnowledgeBaseCaptureResult {
    * skipped without reading its transcript.
    */
   readonly unchanged: number
+  /** Conversations this pass examined after skipping ones an earlier pass already handled. */
+  readonly conversationsChecked: number
+  /** Conversations skipped without reading their transcript because an earlier pass handled them. */
+  readonly conversationsHandled: number
   /** Conversations left out, each with its reason. */
   readonly skipped: readonly KnowledgeBaseCaptureSkip[]
   /** Conversations deferred because the call budget for the hour or day was spent. */
@@ -238,6 +242,10 @@ declare module '@deepseek-ai/cordis' {
 export interface KnowledgeBaseOrganizeResult {
   /** Stored entries inspected. */
   readonly scanned: number
+  /** Conversations this pass examined after skipping ones an earlier pass already handled. */
+  readonly conversationsChecked: number
+  /** Conversations skipped without reading their transcript because an earlier pass handled them. */
+  readonly conversationsHandled: number
   /** Conversations whose capture produced new entries. */
   readonly imported: number
   /** Entries created by capture during this pass. */
