@@ -12,7 +12,7 @@ import type { ModelsSectionInjected, ModelsSectionProps } from '../src/client/Mo
 import { CustomProviderCard } from '../src/client/CustomProviderCard.tsx'
 import { formatCapacity, parseCapacity } from '../src/client/DeepSeekModelsEditor.tsx'
 import { SettingsDescribeMirror } from '@deepseek-ai/dsh-client-ui-settings/src/client/settings-mirror.ts'
-import { ModelsSettingsStore, deriveKeyRef, protocolChoices, reasoningLevelChoices } from '../src/client/store.ts'
+import { ModelsSettingsStore, deriveKeyRef, protocolChoices, reasoningLevelChoices, routeDefaultInput } from '../src/client/store.ts'
 import { createModelsOperations } from '../src/client/operations.ts'
 import type { ModelsOperations } from '../src/client/operations.ts'
 import { en } from '../src/client/locales.ts'
@@ -44,6 +44,7 @@ const PiAiConfig = Schema.object({
       ]),
     })),
     reasoning: Schema.union(['off', 'high']),
+    defaultInput: Schema.array(Schema.string()).default(['text', 'image']),
   })),
 })
 
@@ -286,11 +287,22 @@ describe('reasoningLevelChoices', () => {
   })
 })
 
+describe('routeDefaultInput', () => {
+  it('reads the schema default and reports nothing when the schema has none', () => {
+    const { namespace } = scriptedFace()
+    expect(routeDefaultInput(namespace, settingsSchema)).toEqual(['text', 'image'])
+    expect(routeDefaultInput(undefined, settingsSchema)).toBeUndefined()
+    const plain = { ...namespace, schema: JSON.parse(JSON.stringify(Schema.object({}).toJSON())) as JsonValue }
+    expect(routeDefaultInput(plain, settingsSchema)).toBeUndefined()
+  })
+})
+
 describe('model list editing', () => {
   it('changes image input without rewriting a neighboring model declaration', async () => {
     const neighbor = { id: 'vision', input: ['image'], name: 'Kept vision model' }
     const { mutate } = await mountSection({
-      providers: { openai: { models: [{ id: 'preview' }, neighbor] } },
+      // A text-only route, so this click is the one that adds images.
+      providers: { openai: { defaultInput: ['text'], models: [{ id: 'preview' }, neighbor] } },
     })
     openEditor('openai')
     expandModel(1)
@@ -304,7 +316,8 @@ describe('model list editing', () => {
   })
 
   it('adds, edits, and removes rows without storing emptied optional fields', async () => {
-    const { mutate } = await mountSection()
+    // A text-only route, so the new row starts unchecked and this click adds images.
+    const { mutate } = await mountSection({ providers: { openai: { defaultInput: ['text'] } } })
     openEditor('openai')
 
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))
@@ -580,6 +593,41 @@ describe('endpoint interrogation', () => {
       op: 'set', path: ['providers', 'acme-gateway', 'models'],
       value: [{ id: 'custom', input: ['text'] }],
     }])
+  })
+
+  it('shows the schema route default when the stored route names none', async () => {
+    // A provider that never wrote `defaultInput`, and the create card that has
+    // no stored route at all, both assume the adapter's own default, so the
+    // row must display it rather than a narrower text-only claim.
+    await mountSection({
+      providers: {
+        'acme-gateway': {
+          api: 'openai-completions', baseURL: 'https://gateway.acme.example/v1',
+          models: [{ id: 'custom' }],
+        },
+      },
+      declaredRoutes: ['acme-gateway'],
+    })
+    openEditor('acme-gateway')
+    expandModel(1)
+    const types = within(screen.getByRole('group', { name: `${en.modelInputTypes} 1` }))
+    expect(types.getByRole<HTMLInputElement>('checkbox', { name: en.modelInputText }).checked).toBe(true)
+    expect(types.getByRole<HTMLInputElement>('checkbox', { name: en.modelInputImage }).checked).toBe(true)
+  })
+
+  it('ticks the route default on a model row of the create card', async () => {
+    // The create card has no stored route to read, so its only source for what
+    // the adapter will assume is the schema default this section passes in.
+    await mountSection()
+    openCustomMode()
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.acme.example/v1' } })
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'gw-key' } })
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    expandModel(1)
+    const types = within(screen.getByRole('group', { name: `${en.modelInputTypes} 1` }))
+    expect(types.getByRole<HTMLInputElement>('checkbox', { name: en.modelInputText }).checked).toBe(true)
+    expect(types.getByRole<HTMLInputElement>('checkbox', { name: en.modelInputImage }).checked).toBe(true)
   })
 
   it('asks the endpoint the form shows, with a key that is not yet stored', async () => {

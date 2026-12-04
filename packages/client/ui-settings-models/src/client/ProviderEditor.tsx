@@ -361,7 +361,11 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     const models = modelDrafts(modelsOverridden ? customModels : inheritedModels())
     const defaultContextWindow = schema.getPath(fallback, ['defaultContextWindow'])
     const defaultMaxTokens = schema.getPath(fallback, ['maxTokens'])
+    // A route that has not named one assumes the schema default, and the
+    // create card has no stored layer at all, so neither read alone shows
+    // what the adapter will assume once the provider is saved.
     const defaultInput = schema.getPath(fallback, ['defaultInput'])
+      ?? schema.nodeAtPath(root, [...settingsPath, 'defaultInput'])?.meta.default
     const baseURL = stringAt(fallback, 'baseURL') ?? props.defaultBaseURL
     const endpointEnv = props.baseURLEnv ?? []
     const endpointHint = family === 'deepseek' ? t('deepSeekEndpointHint')

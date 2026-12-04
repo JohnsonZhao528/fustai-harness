@@ -168,6 +168,26 @@ export function reasoningLevelChoices(
   return (keys?.list ?? []).map(entry => entry.value).filter((value): value is string => typeof value === 'string')
 }
 
+/**
+ * The input types a hand-declared route assumes for a model that names none,
+ * read out of the owning namespace's schema for the same reason as
+ * {@link protocolChoices}: the checkbox state the create card shows and the
+ * modality list the adapter applies come from the same `Config`.
+ * @param namespace - the namespace view whose schema declares the profile shape.
+ * @param schema - settings schema operations.
+ * @returns the modalities, or `undefined` when the schema declares no default.
+ */
+export function routeDefaultInput(
+  namespace: SettingsNamespaceView | undefined,
+  schema: SettingsSchemaOperations,
+): readonly string[] | undefined {
+  if (namespace === undefined) return undefined
+  const path = ['providers', PROBE_ROUTE, 'defaultInput']
+  const value = (schema.nodeAtPath(schema.rehydrate(namespace.schema), path) as
+    { meta?: { default?: unknown } } | undefined)?.meta?.default
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : undefined
+}
+
 /** The credential reference a resolved profile names (its `apiKeyEnv` field). */
 function apiKeyEnvOf(
   namespace: SettingsNamespaceView | undefined,
