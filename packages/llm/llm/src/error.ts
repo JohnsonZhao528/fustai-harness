@@ -73,6 +73,12 @@ const EXCEEDS_MODEL_CONTEXT = new RegExp(
   'i',
 )
 
+// Gateway wording reports the post-projection length against its sequence
+// ceiling: "input after multimodal process is 1048830 >= max_seq_len(1048576)".
+// Require both the input subject and the comparison so an unrelated validation
+// of a caller-supplied max_seq_len remains an invalid request.
+const INPUT_EXCEEDS_SEQUENCE_LIMIT = /\binput\b[\s\S]{0,80}(?:>=|\bexceeds?)\s*`?max[\s_-]seq[\s_-]len\s*\(\s*\d+\s*\)/i
+
 /**
  * Recognize the context-overflow wording used by OpenAI-compatible providers
  * and library adapters. Adapters pass all available provider code, type, and
@@ -86,6 +92,7 @@ export function isContextWindowExceededError(detail: string): boolean {
     || TOO_LARGE_FOR_CONTEXT.test(detail)
     || /\b(?:input|prompt|request)\s+(?:is\s+)?too\s+(?:long|large)\s+for\s+(?:this|the)\s+model\b/i.test(detail)
     || EXCEEDS_MODEL_CONTEXT.test(detail)
+    || INPUT_EXCEEDS_SEQUENCE_LIMIT.test(detail)
 }
 
 /**

@@ -377,6 +377,33 @@ describe('model list editing', () => {
       .toEqual([{ id: 'm', contextWindow: 1_000_000, maxTokens: 1000 }])
   })
 
+  it('warns when explicit capacities leave no room for automatic compaction', async () => {
+    await mountSection({
+      providers: {
+        openai: {
+          baseURL: 'https://proxy.example/v1',
+          models: [{ id: 'large-output', contextWindow: 1_000_000, maxTokens: 1_000_000 }],
+        },
+      },
+    })
+    openEditor('openai')
+    expandModel(1)
+    expect(screen.getByText(en.modelCompactionBudgetWarning)).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText(`${en.maxTokens} 1`), { target: { value: '128K' } })
+    expect(screen.queryByText(en.modelCompactionBudgetWarning)).toBeNull()
+
+    fireEvent.change(screen.getByLabelText(`${en.maxTokens} 1`), { target: { value: '1M' } })
+    expect(screen.getByText(en.modelCompactionBudgetWarning)).toBeTruthy()
+
+    // Blank capacities inherit adapter defaults, which this row cannot resolve.
+    fireEvent.change(screen.getByLabelText(`${en.maxTokens} 1`), { target: { value: '' } })
+    expect(screen.queryByText(en.modelCompactionBudgetWarning)).toBeNull()
+    fireEvent.change(screen.getByLabelText(`${en.maxTokens} 1`), { target: { value: '1M' } })
+    fireEvent.change(screen.getByLabelText(`${en.contextWindow} 1`), { target: { value: '' } })
+    expect(screen.queryByText(en.modelCompactionBudgetWarning)).toBeNull()
+  })
+
   it('refuses to apply while a capacity is unreadable', async () => {
     const { mutate } = await mountSection()
     openEditor('openai')

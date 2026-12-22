@@ -123,6 +123,13 @@ describe('LlmRuntime', () => {
     expect(isContextWindowExceededError('input is too long for this model')).toBe(true)
     expect(isContextWindowExceededError('request too large for model context')).toBe(true)
     expect(isContextWindowExceededError('input exceeds the model context window limit')).toBe(true)
+    expect(isContextWindowExceededError(
+      'input after multimodal process is 1048830 >= max_seq_len(1048576)',
+    )).toBe(true)
+    expect(isContextWindowExceededError('input length exceeds max_seq_len(131072)')).toBe(true)
+    expect(isContextWindowExceededError(
+      '{"error":{"message":"input after multimodal process is 1048833 >= max_seq_len(1048576)"}}',
+    )).toBe(true)
   })
 
   it('does not mistake unrelated input validation for context-window overflow', () => {
@@ -130,6 +137,8 @@ describe('LlmRuntime', () => {
     expect(isContextWindowExceededError('invalid input: temperature exceeds maximum allowed value')).toBe(false)
     expect(isContextWindowExceededError('input exceeds maximum allowed value')).toBe(false)
     expect(isContextWindowExceededError('context window size must be positive')).toBe(false)
+    expect(isContextWindowExceededError('max_seq_len must be a positive integer')).toBe(false)
+    expect(isContextWindowExceededError('invalid parameter: max_seq_len(1048576) is not supported')).toBe(false)
   })
 
   it('distinguishes exhausted account quota from transient rate limiting', () => {

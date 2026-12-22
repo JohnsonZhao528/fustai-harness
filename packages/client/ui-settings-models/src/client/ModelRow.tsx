@@ -46,6 +46,11 @@ interface ModelRowProps {
  */
 export function ModelRow(props: ModelRowProps): ReactNode {
   const { model, position, t, disabled } = props
+  const contextWindow = model['contextWindow']
+  const maxTokens = model['maxTokens']
+  const compactionBudgetWarning = typeof contextWindow === 'number'
+    && typeof maxTokens === 'number'
+    && maxTokens >= contextWindow
   return (
     <div className={styles['modelEntry']}>
       <div className={styles['modelRow']}>
@@ -105,6 +110,9 @@ export function ModelRow(props: ModelRowProps): ReactNode {
                 />
               </label>
             ))}
+            {compactionBudgetWarning
+              ? <p className={styles['modelCapacityWarning']}>{t('modelCompactionBudgetWarning')}</p>
+              : null}
             <ModelInputTypes
               model={model} field={props.inputField} position={position}
               fallback={props.inputFallback} disabled={disabled || props.inputLoading === true} t={t} onChange={props.onChange}
